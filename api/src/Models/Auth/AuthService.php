@@ -1,13 +1,12 @@
 <?php
 namespace App\Models\Auth;
 
-// Asegúrate de importar el MailService
 use App\Models\Services\MailService;
 
 class AuthService {
     private $model;
 
-    public function __construct($model) { 
+    public function __construct($model, private ?MailService $mailer = null) {
         $this->model = $model; 
     }
 
@@ -158,43 +157,67 @@ public function attemptSuperAdminLogin($user, $pass) {
             return ['status' => true, 'user' => $user];
         }
 
-        // Generar Código Numérico
-        $code = rand(100000, 999999);
-        
-        // Guardar en BD
-        $this->model->save2FACode($user['IdUsrA'], $code);
-
         $destMail = isset($user['EmailA']) ? trim((string) $user['EmailA']) : '';
         if ($destMail === '' || !filter_var($destMail, FILTER_VALIDATE_EMAIL)) {
-            error_log('AuthService: 2FA sin correo válido userId=' . (int) $user['IdUsrA']);
             return [
-                'status' => '2fa_required',
-                'userId' => $user['IdUsrA'],
+                'status' => false,
+                'delivery_failed' => true,
+                'code' => '2fa_email_invalid',
+                'message' => 'Esta cuenta no tiene un correo válido para recibir el código de acceso. Contactá a soporte para actualizarlo.',
             ];
         }
 
-        // Enviar Correo
-        $mail = new MailService();
+        $code = random_int(100000, 999999);
+        $mail = $this->mailer ?? new MailService();
+        $nombre = htmlspecialchars((string) ($user['NombreA'] ?? $user['Nombre'] ?? $user['UsrA'] ?? ''), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        $institucion = htmlspecialchars((string) $instName, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         $body = "
             <div style='background:#f4f4f4; padding:20px; text-align:center; font-family:sans-serif;'>
                 <div style='background:white; max-width:400px; margin:0 auto; padding:30px; border-radius:10px; border-top:5px solid #d97706;'>
                     <h2 style='color:#333; margin-top:0;'>CÓDIGO DE SEGURIDAD</h2>
-                    <p>Hola <b>{$user['NombreA']}</b>,</p>
-                    <p>Se ha solicitado un acceso para <b>{$instName}</b>.</p>
+                    <p>Hola <b>$nombre</b>,</p>
+                    <p>Se ha solicitado un acceso para <b>$institucion</b>.</p>
                     <div style='font-size:32px; letter-spacing:5px; font-weight:bold; color:#d97706; margin:20px 0; background:#fffbeb; padding:10px;'>$code</div>
                     <p style='color:#999; font-size:12px;'>Este código expira en 10 minutos.</p>
                 </div>
             </div>
         ";
         
-        // Si no tiene mail, esto fallará silenciosamente o podrías manejar el error
-        // Asumimos que los admin tienen mail válido.
-        $mail->executeSend($destMail, "Código de Acceso GROBO", $body);
+        if (!$mail->executeSend($destMail, 'Código de Acceso GROBO', $body)) {
+            $issue = method_exists($mail, 'getLastSendIssue') ? $mail->getLastSendIssue() : null;
+            if ($issue === 'MAIL-LIMIT') {
+                return [
+                    'status' => false,
+                    'delivery_failed' => true,
+                    'code' => '2fa_email_rate_limit',
+                    'message' => 'Hay demasiadas solicitudes de correo. Esperá unos minutos antes de volver a pedir el código.',
+                ];
+            }
+            $ref = is_string($issue) && preg_match('/^SMTP-(?:[45][0-9]{2}|CONFIG|TRANSPORT)$/D', $issue)
+                ? " Referencia $issue." : '';
+            return [
+                'status' => false,
+                'delivery_failed' => true,
+                'code' => '2fa_email_unavailable',
+                'message' => 'No se pudo enviar el código de acceso. Intentá nuevamente en unos minutos. Si sigue pasando, contactá a soporte.' . $ref,
+            ];
+        }
 
-        // Retornamos estado especial
+        // Un reenvío fallido no pisa un código anterior que todavía puede llegar.
+        if (!$this->model->save2FACode($user['IdUsrA'], $code)) {
+            return [
+                'status' => false,
+                'delivery_failed' => true,
+                'code' => '2fa_code_unavailable',
+                'message' => 'No se pudo preparar el código de acceso. Volvé a intentar.',
+            ];
+        }
+
+        [$local, $domain] = explode('@', $destMail, 2);
         return [
             'status' => '2fa_required',
-            'userId' => $user['IdUsrA']
+            'userId' => $user['IdUsrA'],
+            'emailHint' => substr($local, 0, 1) . '***@' . $domain,
         ];
     }
 }

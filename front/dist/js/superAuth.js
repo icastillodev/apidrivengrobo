@@ -51,7 +51,7 @@ async handleLogin(e) {
             // Si el backend dice "Espera, pon el código 2FA que te mandé al correo"
             else if (res?.status === '2fa_required') {
                 // Le damos un pequeño respiro de 300ms antes de abrir el otro modal
-                setTimeout(() => this.prompt2FA(res.userId, box), 300);
+                setTimeout(() => this.prompt2FA(res.userId, box, res.emailHint), 300);
             } 
             // Si la clave está mal o la IP fue bloqueada
             else {
@@ -68,10 +68,11 @@ async handleLogin(e) {
     },
 
     // Pide el código 2FA con una alerta visual flotante
-    async prompt2FA(userId, box) {
+    async prompt2FA(userId, box, emailHint) {
         const { value: code } = await Swal.fire({
             title: 'Verificación en Dos Pasos',
-            text: 'Revisa tu correo e ingresa el código de 6 dígitos de seguridad.',
+            text: emailHint ? 'Ingresá el código de seis dígitos enviado a ' + emailHint + '.'
+                : 'Revisá tu correo e ingresá el código de seguridad de seis dígitos.',
             input: 'text',
             inputPlaceholder: '000000',
             icon: 'warning',

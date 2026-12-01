@@ -52,6 +52,7 @@ export const Auth = {
     tempRemember: false,
     resendTimer: null,
     twoFactorExpiryTimer: null,
+    twoFactorRequestPending: false,
     TWO_FA_VALID_MS: 10 * 60 * 1000,
 
     getVal(key) {
@@ -340,23 +341,24 @@ async init() {
         }
     },
 
-    async handleLogin(e) {
-        e.preventDefault();
-        const box = document.getElementById('msg-alert');
-        if (box) box.classList.add('hidden');
-
+    loginPayload() {
         const username = normalizeLoginUserInput(document.getElementById('username').value);
         const password = document.getElementById('password').value;
-        const remember = document.getElementById('remember-me')?.checked || false;
-
         const rawInstId = localStorage.getItem('instId') || sessionStorage.getItem('instId');
         const parsedInstId = rawInstId != null && rawInstId !== '' ? parseInt(String(rawInstId), 10) : 0;
-        const payload = {
+        return {
             user: username,
             pass: password,
             instSlug: this.slug || localStorage.getItem('NombreInst'),
             ...(parsedInstId > 0 ? { instId: parsedInstId } : {}),
         };
+    },
+
+    async handleLogin(e) {
+        e.preventDefault();
+        const box = document.getElementById('msg-alert');
+        if (box) box.classList.add('hidden');
+        const remember = document.getElementById('remember-me')?.checked || false;
 
         window.Swal.fire({
             title: 'Iniciando Sesión',
@@ -366,7 +368,7 @@ async init() {
         });
 
         try {
-            const res = await API.request('/login', 'POST', payload);
+            const res = await API.request('/login', 'POST', this.loginPayload());
             
             if (res?.status === 'success') {
                 window.Swal.close();
@@ -375,7 +377,7 @@ async init() {
             } else if (res?.status === '2fa_required') {
                 window.Swal.fire({
                     title: 'Verificación de Seguridad',
-                    html: `<p>Código enviado al correo.</p>`,
+                    text: res.emailHint ? 'Código enviado a ' + res.emailHint + '.' : 'Código enviado al correo.',
                     icon: 'warning',
                     confirmButtonText: 'ENTENDIDO',
                     confirmButtonColor: '#1a5d3b'
@@ -396,7 +398,7 @@ async init() {
                 window.Swal.close();
                 if (box) {
                     // El contenedor suele llevar clase CSS `uppercase`; no duplicar toUpperCase() en JS.
-                    box.innerText = translateLoginApiMessage(res.message, res.code);
+                    box.innerText = translateLoginApiMessage(res?.message, res?.code);
                     box.classList.remove('hidden');
                 }
             }
@@ -407,8 +409,51 @@ async init() {
     },
 
     async resendCode(userId) {
-        window.Swal.fire({ toast: true, position: 'top-end', icon: 'info', title: 'Reenviando código...', showConfirmButton: false, timer: 1500 });
-        this.startResendTimer(180);
+        const pendingUser = document.getElementById('temp-user-id');
+        if (this.twoFactorRequestPending || this.resendTimer || !pendingUser || pendingUser.value !== String(userId)) return;
+
+        // Mismo login validado por el servidor. La contraseña no se guarda en sesión ni en localStorage.
+        this.twoFactorRequestPending = true;
+        const link = document.getElementById('resend-link');
+        link?.setAttribute('aria-disabled', 'true');
+        try {
+            const payload = this.loginPayload();
+            if (!payload.user || !payload.pass || !payload.instSlug) {
+                this.reset2FAToLogin();
+                await window.Swal.fire({ icon: 'info', title: 'Volvé a iniciar sesión para solicitar el código.' });
+                return;
+            }
+            const res = await API.request('/login', 'POST', payload);
+            if (pendingUser.value !== String(userId)) return;
+            if (res?.status !== '2fa_required' || String(res.userId) !== String(userId)) {
+                if (res?.code === '2fa_email_rate_limit') this.startResendTimer(180);
+                const message = res?.status === 'success' || res?.status === '2fa_required'
+                    ? 'Volvé a iniciar sesión para solicitar el código.'
+                    : translateLoginApiMessage(res?.message, res?.code);
+                await window.Swal.fire({ icon: 'error', title: 'No se pudo reenviar el código', text: message });
+                return;
+            }
+            const input = document.getElementById('code-2fa');
+            if (input) input.value = '';
+            this.start2FAExpiryTimer();
+            this.startResendTimer(180);
+            window.Swal.fire({
+                toast: true,
+                position: 'top-end',
+                icon: 'success',
+                title: 'Código reenviado',
+                text: res.emailHint || undefined,
+                showConfirmButton: false,
+                timer: 3000,
+            });
+            input?.focus();
+        } catch (err) {
+            if (pendingUser.value !== String(userId)) return;
+            await window.Swal.fire({ icon: 'error', title: 'No se pudo reenviar el código', text: 'Intentá nuevamente en unos minutos.' });
+        } finally {
+            this.twoFactorRequestPending = false;
+            link?.removeAttribute('aria-disabled');
+        }
     },
 
     start2FAExpiryTimer() {
@@ -423,6 +468,8 @@ async init() {
         if (this.twoFactorExpiryTimer) clearTimeout(this.twoFactorExpiryTimer);
         this.resendTimer = null;
         this.twoFactorExpiryTimer = null;
+        document.getElementById('resend-link')?.classList.remove('hidden');
+        document.getElementById('resend-timer')?.classList.add('hidden');
 
         const modal = document.getElementById('modal-2fa');
         if (modal) {
@@ -475,6 +522,7 @@ async init() {
         timerSpan.classList.remove('hidden');
         if (this.resendTimer) clearInterval(this.resendTimer);
 
+        timerSpan.innerText = 'Espera ' + Math.floor(remaining / 60) + ':' + String(remaining % 60).padStart(2, '0');
         this.resendTimer = setInterval(() => {
             remaining--;
             const m = Math.floor(remaining / 60);
@@ -482,6 +530,7 @@ async init() {
             timerSpan.innerText = `Espera ${m}:${s < 10 ? '0' : ''}${s}`;
             if (remaining <= 0) {
                 clearInterval(this.resendTimer);
+                this.resendTimer = null;
                 timerSpan.classList.add('hidden');
                 link.classList.remove('hidden');
             }
@@ -490,10 +539,12 @@ async init() {
 
     async handle2FA(e) {
         e.preventDefault();
+        if (this.twoFactorRequestPending) return;
         const userId = document.getElementById('temp-user-id').value;
         const code = document.getElementById('code-2fa').value;
         const instId = localStorage.getItem('instId') || sessionStorage.getItem('instId'); 
 
+        this.twoFactorRequestPending = true;
         try {
             const res = await API.request('/verify-2fa', 'POST', { userId, code, instId });
             if (res?.status === 'success') {
@@ -526,6 +577,8 @@ async init() {
         } catch (err) {
             console.error('Error verificando 2FA:', err);
             this.reset2FAToLogin({ expired: true });
+        } finally {
+            this.twoFactorRequestPending = false;
         }
     },
 

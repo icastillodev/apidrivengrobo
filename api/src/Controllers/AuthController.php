@@ -86,6 +86,16 @@ class AuthController {
             $res = $this->service->authenticate($data['user'], $data['pass'], $data['instSlug'], $clientInstId > 0 ? $clientInstId : null);
         }
 
+        // El correo puede fallar después de validar la contraseña. No es un intento fallido de acceso.
+        if (!empty($res['delivery_failed'])) {
+            echo json_encode([
+                'status' => 'error',
+                'code' => $res['code'],
+                'message' => $res['message'],
+            ]);
+            exit;
+        }
+
         // 2. SI FALLA EL LOGIN, CASTIGAMOS A LA IP
         if (!$res['status']) {
             $this->model->recordFailedLogin($ip); // Sumamos 1 intento fallido
@@ -98,7 +108,7 @@ class AuthController {
         }
 
         // 3. SI EL LOGIN ES EXITOSO (O VA A 2FA), PERDONAMOS A LA IP
-        // El 2FA sigue pudiendo disparar correo: el tope está en MailService (Resend).
+        // El envío ya fue aceptado y su frecuencia está limitada por MailService.
         $this->model->resetLoginAttempts($ip);
 
         // Si el usuario requiere autenticación de 2 factores
@@ -106,6 +116,7 @@ class AuthController {
             echo json_encode([
                 'status' => '2fa_required',
                 'userId' => $res['userId'],
+                'emailHint' => $res['emailHint'] ?? null,
                 'message' => 'Código de seguridad enviado al correo'
             ]);
             exit;

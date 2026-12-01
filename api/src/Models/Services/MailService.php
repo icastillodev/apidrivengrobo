@@ -8,6 +8,7 @@ require_once __DIR__ . '/PHPMailer/SMTP.php';
 use App\Utils\MailRateLimiter;
 use PHPMailer\PHPMailer\PHPMailer;
 use PHPMailer\PHPMailer\Exception;
+use PHPMailer\PHPMailer\SMTP;
 
 class MailService {
     private $host = '';
@@ -17,6 +18,7 @@ class MailService {
     private $secure = 'tls'; // tls | ssl | none
     private $fromEmail = 'no-reply@groboapp.com';
     private $fromName = 'GROBO';
+    private ?string $lastSendIssue = null;
 
     public function __construct() {
         // Permite configurar SMTP por entorno (ideal para localhost/Docker) sin romper producción.
@@ -228,35 +230,55 @@ class MailService {
         return $this->executeSend($to, $subject, $body);
     }
 
+    public function getLastSendIssue(): ?string {
+        return $this->lastSendIssue;
+    }
+
+    private function sendFailed(string $issue): bool {
+        $this->lastSendIssue = $issue;
+        error_log('MailService: envío no aceptado [' . $issue . ']');
+        return false;
+    }
+
 public function executeSend($to, $subject, $body, $replyTo = null) {
+        $this->lastSendIssue = null;
         // Kill switch: Hostinger u otro SMTP suspendido / mantenimiento.
         // MAIL_ENABLED=0|false|off → no intenta SMTP (evita re-suspensión por reintentos).
         $mailEnabled = getenv('MAIL_ENABLED');
         if ($mailEnabled !== false && $mailEnabled !== '') {
             $v = strtolower(trim((string) $mailEnabled));
             if (in_array($v, ['0', 'false', 'off', 'no'], true)) {
-                error_log('MailService: envío omitido (MAIL_ENABLED=' . $v . ') to=' . (string) $to);
-                return false;
+                return $this->sendFailed('MAIL-DISABLED');
             }
         }
 
         $toAddr = is_string($to) ? trim($to) : '';
         if ($toAddr === '' || !filter_var($toAddr, FILTER_VALIDATE_EMAIL)) {
-            error_log('MailService: destinatario inválido, envío omitido');
-            return false;
-        }
-
-        if (!MailRateLimiter::allowSend('smtp', $toAddr)) {
-            error_log('MailService: envío omitido (rate limit) to-hash=' . substr(hash('sha256', strtolower($toAddr)), 0, 12));
-            return false;
+            return $this->sendFailed('MAIL-ADDRESS');
         }
 
         if (trim((string) $this->host) === '' || trim((string) $this->pass) === '') {
-            error_log('MailService: SMTP no configurado (MAIL_HOST/MAIL_PASS). Envío omitido.');
-            return false;
+            return $this->sendFailed('SMTP-CONFIG');
         }
 
+        if (!MailRateLimiter::allowSend('smtp', $toAddr)) {
+            return $this->sendFailed('MAIL-LIMIT');
+        }
+
+        // PHPMailer limpia su último error al cerrar la sesión. Conservar solo el
+        // número de rechazo sobrevive al cierre sin guardar datos del correo.
+        $smtp = new class extends SMTP {
+            public ?string $rejectionCode = null;
+
+            protected function setError($message, $detail = '', $smtp_code = '', $smtp_code_ex = '') {
+                parent::setError($message, $detail, $smtp_code, $smtp_code_ex);
+                if (preg_match('/^[45][0-9]{2}$/D', (string) $smtp_code)) {
+                    $this->rejectionCode = (string) $smtp_code;
+                }
+            }
+        };
         $mail = new PHPMailer(true);
+        $mail->setSMTPInstance($smtp);
         try {
             $mail->isSMTP();
             $mail->Host       = $this->host;
@@ -293,16 +315,18 @@ public function executeSend($to, $subject, $body, $replyTo = null) {
             if ($replyTo !== null && $replyTo !== '' && filter_var($replyTo, FILTER_VALIDATE_EMAIL)) {
                 $mail->addReplyTo($replyTo);
             }
-            $mail->addAddress($to);
+            $mail->addAddress($toAddr);
             $mail->isHTML(true);
             $mail->Subject = $subject;
             $mail->Body    = $body;
 
-            return $mail->send();
+            if ($mail->send()) {
+                return true;
+            }
         } catch (Exception $e) {
-            error_log("Error PHPMailer: " . $mail->ErrorInfo);
-            return false;
+            // No propagar el texto devuelto por el relay ni datos del correo.
         }
+        return $this->sendFailed($smtp->rejectionCode === null ? 'SMTP-TRANSPORT' : 'SMTP-' . $smtp->rejectionCode);
     }
 
 public function getTemplate($title, $message, $link = '', $btnText = '', $instName = '', $lang = 'es') {

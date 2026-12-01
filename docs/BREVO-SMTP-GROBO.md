@@ -53,6 +53,10 @@ El runner `scripts/grobo-completar-actualizacion.sh` ahora ejecuta `scripts/grob
 
 Fuente: https://help.brevo.com/hc/es/articles/115000188150-Soluci%C3%B3n-de-problemas-relacionados-con-Brevo-SMTP
 
+## Código de acceso de administradores
+
+El acceso de sede y el Panel Maestro solo muestran la verificación si SMTP aceptó el mensaje y se guardó el código. El enlace **Enviar nuevamente** de la sede solicita un nuevo envío por el flujo de login. Un envío rechazado no sobrescribe el código anterior ni incrementa los intentos por contraseña incorrecta. Las referencias `SMTP-###`, `SMTP-TRANSPORT` o `SMTP-CONFIG` no contienen destinatarios ni credenciales. La aceptación SMTP no confirma la llegada al buzón.
+
 ## Incidente de actualización del VPS — 7 de noviembre de 2026
 
 La primera ejecución del despliegue alcanzó `apt-get update` después de la autenticación de `sudo`, pero se interrumpió por un repositorio opcional de Virtuozzo en `/etc/apt/sources.list.d/ct-preset.list`. Se verificó que `/etc/apt/sources.list` contiene exclusivamente repositorios oficiales de Ubuntu 24.04, y una actualización aislada de índices ejecutada con `Dir::Etc::sourceparts=-` finalizó correctamente (exit 0) sin tocar las fuentes instaladas. La simulación de APT muestra actualización de 12 paquetes PHP a `8.3.6-0ubuntu0.24.04.13`.
