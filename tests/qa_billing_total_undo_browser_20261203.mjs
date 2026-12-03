@@ -19,12 +19,14 @@ const records = Object.fromEntries(Object.keys(types).map(k => [k, { total: 120,
 let revision = 10;
 let readOnly = false;
 const sent = [];
+const payments = [];
+const housing = { balance: 0, paid: 0 };
 const app = `<!doctype html><html lang="es"><body>
     <div id="modal-container"></div>
     <script>
         window.txt = { facturacion: { billing_modal: {} }, generales: {} };
         window.notices = [];
-        window.Swal = { fire: async (...args) => { window.notices.push(args); return { isConfirmed: false }; } };
+        window.Swal = { fire: async (...args) => { window.notices.push(args); return { isConfirmed: window.confirmPayment && args[0]?.showCancelButton === true }; } };
         document.addEventListener('DOMContentLoaded', () => {
             const style = document.createElement('style');
             style.textContent = '.d-none{display:none!important}';
@@ -33,11 +35,13 @@ const app = `<!doctype html><html lang="es"><body>
         window.bootstrap = { Modal: class {
             constructor(el){ this.el = el; el.fixtureModal = this; }
             show(){ this.el.classList.add('show'); this.el.removeAttribute('aria-hidden'); this.el.setAttribute('aria-modal', 'true'); }
+            hide(){ this.el.classList.remove('show'); }
             dispose(){ this.el.classList.remove('show'); }
             static getInstance(el){ return el.fixtureModal; }
         }};
     </script>
     <script type="module" src="/dist/js/pages/admin/facturacion/modals/manager.js"></script>
+    <script type="module" src="/dist/js/pages/admin/facturacion/billingPayments.js"></script>
 </body></html>`;
 const shell = {
     '/dist/js/api.js': `export const API = { async request(endpoint, method = 'GET', data) {
@@ -56,12 +60,26 @@ const server = http.createServer(async (req, res) => {
         return res.end(app);
     }
     if (url.pathname.startsWith('/billing/')) {
+        if (req.method === 'POST' && url.pathname === '/billing/ajustar-pago-aloj') {
+            let body = '';
+            for await (const chunk of req) body += chunk;
+            const item = JSON.parse(body);
+            payments.push(item);
+            if (item.id !== 20 || item.accion !== 'PAGAR' || item.monto > housing.balance) {
+                return json(res, { status: 'error', message: 'Abono ficticio inválido' });
+            }
+            housing.paid += item.monto;
+            housing.balance -= item.monto;
+            return json(res, { status: 'success', data: { pagado: housing.paid, debe: records.ALOJ.total - housing.paid } });
+        }
         for (const [kind, [detail, change, idKey]] of Object.entries(types)) {
             const row = records[kind];
             if (url.pathname === '/billing/detail-' + detail + '/20') {
                 return json(res, { status: 'success', data: {
-                    id: 20, idformA: 20, total: row.total, total_calculado: row.total, total_item: row.total, debe: row.total,
-                    id_pagador: 30, dias: 6, saldo: 0, totalpago: 0, pagado: 0, solo_lectura: readOnly,
+                    id: 20, idformA: 20, total: row.total, total_calculado: row.total, total_item: row.total,
+                    debe: row.total - (kind === 'ALOJ' ? housing.paid : 0), id_pagador: 30, dias: 6,
+                    saldo: kind === 'ALOJ' ? housing.balance : 0, decimales: 0,
+                    totalpago: kind === 'ALOJ' ? housing.paid : 0, pagado: 0, solo_lectura: readOnly,
                     total_undo: row.change, puede_editar_precios_linea: true, lineas: [],
                     estadia: { PrecioCajaMomento: 20 }, tramos: [],
                 } });
@@ -184,9 +202,37 @@ try {
     await button.click();
     await button.waitFor({ state: 'detached' });
     assert.equal(records.ANIMAL.total, 50);
+
+    records.ALOJ.total = 7215;
+    housing.balance = 764;
+    await page.evaluate(() => {
+        window.currentReportData = { protocolos: [{ idProt: 50, saldoInv: 764, idUsr: 30 }] };
+        window.refreshBillingReportAfterMutation = async () => { window.reportRefreshes = (window.reportRefreshes || 0) + 1; };
+        document.body.insertAdjacentHTML('afterbegin', `<input type="checkbox" class="check-item-aloj"
+            data-prot="50" data-id="20" data-monto="7215" checked>`);
+    });
+    await page.evaluate(() => window.procesarPagoProtocolo(50));
+    const amount = page.locator('#mdl-aloj-monto-accion');
+    await amount.waitFor();
+    assert.equal(await amount.inputValue(), '764', 'single selected stay is payable in part, with the wallet amount prefilled');
+    assert.equal(payments.length, 0, 'selection does not debit the wallet');
+    await amount.fill('100');
+    await page.getByRole('button', { name: /Usar saldo disponible/ }).click();
+    assert.equal(await amount.inputValue(), '764');
+    await page.getByRole('button', { name: 'Abonar', exact: true }).click();
+    await page.waitForFunction(() => window.notices.some(([msg]) => msg?.text?.includes('Saldo después del pago: $ 0,00')));
+    assert.equal(payments.length, 0, 'rejecting confirmation does not debit');
+    await page.evaluate(() => { window.confirmPayment = true; });
+    await page.getByRole('button', { name: 'Abonar', exact: true }).click();
+    await page.waitForFunction(() => window.reportRefreshes > 0 && window.notices.some(([msg]) => msg?.title === 'Pago registrado'));
+    assert.deepEqual(payments, [{ id: 20, monto: 764, accion: 'PAGAR' }]);
+    assert.equal(await page.locator('#mdl-aloj-saldo-val').inputValue(), '0');
+    assert.equal(await page.locator('#mdl-aloj-debe-val').inputValue(), '6451');
+    assert.equal(await page.getByRole('button', { name: 'Abonar', exact: true }).isDisabled(), true);
+
     assert.deepEqual(conflicts, ['/billing/update-animal']);
     assert.deepEqual(errors, []);
-    console.log('OK: the four totals require explicit save, show success and undo, and hide stale or read-only actions.');
+    console.log('OK: explicit total save and undo, plus a confirmed housing part payment from selection and refreshed balance.');
 } finally {
     if (browser) await browser.close();
     await new Promise(done => server.close(done));

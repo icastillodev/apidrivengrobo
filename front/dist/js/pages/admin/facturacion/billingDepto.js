@@ -34,9 +34,9 @@ import {
     billingPdfFormularioCantidad,
     billingEspCepaDisplayHtml
 } from './billingLocale.js?v=20261126-abonos';
-import './billingPayments.js';
+import './billingPayments.js?v=20261203-abono';
 
-import './modals/manager.js?v=20261203-save' ;
+import './modals/manager.js?v=20261203-abono' ;
 import {
     fetchFiltrosAlcanceDerivacion,
     aplicarVisibilidadColumnaFacturacionDerivacion,

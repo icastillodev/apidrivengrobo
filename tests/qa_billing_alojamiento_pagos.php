@@ -75,4 +75,16 @@ $assert(count($pagos) === 4 && count(array_unique(array_column($pagos, 'IdHistoP
     'El historial debe mostrar un movimiento por ajuste aunque haya varios tramos.');
 $assert($model->getSaldoHistorialSplit(20, 11, null, null, 'protocolo', 91)['pagos'] === [],
     'Una historia no puede confundirse con un formulario del mismo número.');
+
+$db->exec("INSERT INTO protocoloexpe VALUES (92, 'P92', 13, 20);
+    INSERT INTO alojamiento VALUES (4, 1, '2025-07-01', '2025-07-03', 1, 1, 39, 7215, 0, 2, 33, 92, 500, 20);
+    INSERT INTO dinero VALUES (13, 20, 764), (13, 21, 200);");
+$antes = $service->getDetalle(500, 20);
+$assert($antes['id_pagador'] === 13 && $antes['saldo'] === 764.0 && $antes['debe'] === 7215.0, 'El abono muestra billetera y deuda del titular del protocolo.');
+$service->ajustar(['id' => 500, 'monto' => 764, 'accion' => 'PAGAR'], 20, 8);
+$despues = $service->getDetalle(500, 20);
+$assert($despues['saldo'] === 0.0 && $despues['debe'] === 6451.0 && $despues['totalpago'] === 764.0,
+    'Abonar todo el saldo disponible deja el resto de la estadía pendiente.');
+$assert($model->getSaldoByInvestigador(13, 21) === 200.0 && $model->getSaldoByInvestigador(33, 20) === 280.0,
+    'El abono no toca la billetera de otra sede ni la del responsable de la estadía.');
 echo "OK: abonos de alojamiento, devolución, topes e historial\n";

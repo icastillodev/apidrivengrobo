@@ -12,8 +12,8 @@ import {
     billingPdfMarcaExentoCorta,
     billingPdfMarcaExentoLarga
 } from './billingLocale.js';
-import './billingPayments.js';
-import './modals/manager.js?v=20261203-save';
+import './billingPayments.js?v=20261203-abono';
+import './modals/manager.js?v=20261203-abono';
 import { setBillingResultsLoadingInline } from './billingResultsLoading.js';
 import { initBillingPageHub } from './billingPersonHub.js?v=20261203-acciones';
 

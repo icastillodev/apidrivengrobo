@@ -12,7 +12,19 @@ function bmTpl(str, map) {
     return str.replace(/\{(\w+)\}/g, (_, k) => (map[k] != null ? String(map[k]) : `{${k}}`));
 }
 
-export const openAlojModal = async (historiaId) => {
+export function housingPaymentCapCents(cents, decimals) {
+    if (!Number.isFinite(cents) || ![0, 1, 2].includes(decimals)) return 0;
+    const step = 10 ** (2 - decimals);
+    return Math.floor(Math.max(0, cents) / step) * step;
+}
+
+const balanceCopy = {
+    es: ['Usar saldo disponible', 'La billetera del titular no tiene saldo suficiente para un abono.'],
+    en: ['Use available balance', 'The protocol holder does not have enough wallet balance for a payment.'],
+    pt: ['Usar saldo disponível', 'O titular do protocolo não tem saldo suficiente na carteira para o pagamento.'],
+};
+
+export const openAlojModal = async (historiaId, { prepararAbono = false } = {}) => {
     try {
         showLoader();
         const t = window.txt?.facturacion?.billing_modal || {};
@@ -68,7 +80,7 @@ export const openAlojModal = async (historiaId) => {
                                 ${renderResumenTecnico(first, tipoAlojamiento, precioActual, tramos, t, { trazabilidad_habilitada: trazHabilitada, alojamiento_cobro_modo: modoEstadia })}
                             </div>
                             <div class="col-lg-5 ps-lg-4">
-                                ${renderGestionCobros(hid, detalle, t)}
+                                ${renderGestionCobros(hid, detalle, t, prepararAbono)}
                             </div>
                         </div>
                     </div>
@@ -84,6 +96,13 @@ export const openAlojModal = async (historiaId) => {
         </div>`;
 
         window.renderAndShowModal(html, 'modalAlojamiento');
+        const useBalance = document.getElementById('mdl-aloj-usar-saldo');
+        useBalance?.addEventListener('click', () => {
+            const input = document.getElementById('mdl-aloj-monto-accion');
+            if (!input || input.disabled) return;
+            input.value = useBalance.dataset.abono;
+            input.focus();
+        });
 
     } catch (e) {
         console.error('Error en AlojModal:', e);
@@ -164,15 +183,17 @@ function renderResumenTecnico(first, tipoAlojamiento, precio, tramos, t, cobro =
     </div>`;
 }
 
-function renderGestionCobros(historiaId, detalle, t) {
+function renderGestionCobros(historiaId, detalle, t, prepararAbono) {
     const { dias, total, totalpago: pagado, debe, id_pagador: idPagador, solo_lectura: soloLectura } = detalle;
     const decimales = Number(detalle.decimales) || 0;
     const paso = 10 ** -decimales;
     const totalInputAttrs = billingTotalInputAttrs(total, soloLectura ? 'readonly' : '');
-    const puedePagar = debe >= paso && idPagador > 0;
+    const limite = housingPaymentCapCents(Math.round(Math.min(debe, detalle.saldo) * 100), decimales) / 100;
+    const puedePagar = limite >= paso && idPagador > 0;
     const puedeDevolver = pagado >= paso && idPagador > 0;
     const tf = window.txt?.facturacion || {};
     const nombreImporte = t.aloj_lbl_importe_abono || 'Importe a abonar';
+    const [usarSaldo, sinSaldo] = balanceCopy[getBillingDateLocale().slice(0, 2)] || balanceCopy.es;
     return `
     <h6 class="text-primary fw-bold border-bottom pb-2 mb-3 uppercase" style="font-size: 11px;">${t.aloj_sec_control_cobros || 'Control de Cobros'}</h6>
     <div class="p-3 bg-white border rounded mb-3 text-center shadow-sm">
@@ -205,11 +226,13 @@ function renderGestionCobros(historiaId, detalle, t) {
         <label for="mdl-aloj-monto-accion" class="form-label fw-semibold small">${nombreImporte}</label>
         <div class="input-group">
             <span class="input-group-text">$</span>
-            <input type="number" id="mdl-aloj-monto-accion" class="form-control" step="${paso}" min="${paso}" inputmode="${decimales ? 'decimal' : 'numeric'}" data-decimales="${decimales}" ${puedePagar || puedeDevolver ? '' : 'disabled'}>
+            <input type="number" id="mdl-aloj-monto-accion" class="form-control" step="${paso}" min="${paso}" inputmode="${decimales ? 'decimal' : 'numeric'}" data-decimales="${decimales}" value="${puedePagar && prepararAbono ? limite.toFixed(decimales) : ''}" ${puedePagar || puedeDevolver ? '' : 'disabled'}>
             <button type="button" class="btn btn-success fw-bold" ${puedePagar ? '' : 'disabled'} onclick="window.ajustarPagoAloj('PAGAR', ${historiaId})">${t.aloj_btn_abonar || 'Abonar'}</button>
             <button type="button" class="btn btn-outline-danger fw-bold" ${puedeDevolver ? '' : 'disabled'} onclick="window.ajustarPagoAloj('QUITAR', ${historiaId})">${t.btn_quitar || 'QUITAR'}</button>
         </div>
-        ${puedePagar ? `<p class="small text-muted mt-2 mb-0">${t.aloj_ayuda_abonos || 'Podés abonar una parte y pagar el resto más adelante.'}</p>` : ''}`}
+        ${puedePagar ? `<button type="button" class="btn btn-outline-success btn-sm mt-2" id="mdl-aloj-usar-saldo" data-abono="${limite.toFixed(decimales)}">${usarSaldo} · $ ${formatBillingMoney(limite)}</button>
+            <p class="small text-muted mt-2 mb-0">${t.aloj_ayuda_abonos || 'Podés abonar una parte y pagar el resto más adelante.'}</p>`
+            : (debe >= paso && idPagador > 0 ? `<p class="small text-muted mt-2 mb-0">${sinSaldo}</p>` : '')}`}
     </div>`;
 }
 

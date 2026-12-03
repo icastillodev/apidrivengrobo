@@ -5,7 +5,7 @@
 import { API } from '../../../../api.js';
 import { hideLoader, showLoader } from '../../../../components/LoaderComponent.js'; 
 import { openAnimalModal } from './animalModal.js?v=20261203-save';
-import { openAlojModal } from './alojamientos/alojModal.js?v=20261203-save';
+import { housingPaymentCapCents, openAlojModal } from './alojamientos/alojModal.js?v=20261203-abono';
 import { openReactiveModal } from './reactiveModal.js?v=20261203-save';
 import { openInsumoModal } from './insumoModal.js?v=20261203-save';
 import { billingTotalTarget, totalUndoCopy } from './billingTotalUndo.js?v=20261203-save';
@@ -206,12 +206,12 @@ window.recargarGrillaActiva = async (restoreOpts) => {
 /**
  * Función Global: Decide qué modal abrir según el tipo
  */
-window.abrirEdicionFina = (tipo, id) => {
+window.abrirEdicionFina = (tipo, id, options) => {
     switch (tipo) {
         case 'ANIMAL':
             return openAnimalModal(id);
         case 'ALOJ':
-            return openAlojModal(id);
+            return openAlojModal(id, options);
         case 'REACTIVO':
             return openReactiveModal(id);
         case 'INSUMO':
@@ -395,8 +395,7 @@ window.ajustarPagoAloj = async (accion, id) => {
     const pagado = aCentavos(modal.querySelector('#mdl-aloj-pagado-val').value);
     const debe = aCentavos(modal.querySelector('#mdl-aloj-debe-val').value);
     const saldo = aCentavos(modal.querySelector('#mdl-aloj-saldo-val').value);
-    const paso = 10 ** (2 - decimales);
-    const tope = Math.floor(Math.max(0, pagar ? Math.min(debe, saldo) : pagado) / paso) * paso;
+    const tope = housingPaymentCapCents(pagar ? Math.min(debe, saldo) : pagado, decimales);
     const centavos = Math.min(montoSolicitado, tope);
     if (centavos <= 0) {
         return Swal.fire(tf.operacion_no_requerida || 'Operación no requerida',
@@ -412,12 +411,14 @@ window.ajustarPagoAloj = async (accion, id) => {
         detalle = bmTpl(bmTxt(tx, clave, 'Adjusted to {m}.'), { m: importe });
     }
     const restanteTexto = bmTpl(tx.aloj_pendiente_despues_tpl || 'Queda pendiente {m}.', { m: `$ ${formatBillingMoney(restante / 100)}` });
+    const nuevoSaldo = `$ ${formatBillingMoney((saldo + (pagar ? -centavos : centavos)) / 100)}`;
+    const saldoTexto = pagar ? ` ${tf.payment_saldo_despues_lbl || 'Saldo después del pago:'} ${nuevoSaldo}.` : '';
 
     billingAlojPaymentBusy = true;
     try {
         const confirm = await Swal.fire({
             title: bmTpl(bmTxt(tx, 'confirm_title_tpl', 'Confirm {accion}?'), { accion: etiqueta }),
-            text: `${detalle} ${restanteTexto}`,
+            text: `${detalle} ${restanteTexto}${saldoTexto}`,
             icon: 'question',
             showCancelButton: true,
             confirmButtonText: tx.btn_procesar || g.procesar || 'Procesar',
@@ -443,6 +444,8 @@ window.ajustarPagoAloj = async (accion, id) => {
         await sleepBillingModal(300);
         await openAlojModal(id);
         await window.recargarGrillaActiva();
+        if (pagar) Swal.fire({ toast: true, position: 'top-end', icon: 'success',
+            title: tf.pago_procesado || 'Pago registrado', showConfirmButton: false, timer: 2200 });
     } finally {
         billingAlojPaymentBusy = false;
     }

@@ -614,6 +614,11 @@ window.procesarPagoProtocolo = async (idProt) => {
         return;
     }
 
+    // A single stay can be paid in part. Its own detail fetches the current holder, balance and debt.
+    if (items.length === 1 && items[0].tipo === 'ALOJ' && typeof window.abrirEdicionFina === 'function') {
+        return window.abrirEdicionFina('ALOJ', items[0].id, { prepararAbono: true });
+    }
+
     const saldoActual = parseFloat(prot.saldoInv ?? prot.info?.SaldoPI ?? 0);
 
     if (totalAPagar > saldoActual) {
