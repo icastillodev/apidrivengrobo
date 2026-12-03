@@ -41,18 +41,28 @@ final class AccountingMovementReader
                           WHEN h.TipoHistorial LIKE '%DERIV' THEN 'derivado' ELSE 'pedido' END AS reference_type,
                      NULLIF(h.IdFormA, 0) AS reference_id, NULL AS concept,
                      h.Monto AS amount, NULL AS previous_amount, NULL AS new_amount,
-                     $transfer AS transfer, $comment AS note, $pdf AS receipt, NULL AS detail
+                     $transfer AS transfer, $comment AS note, $pdf AS receipt, NULL AS detail, NULL AS actor_role
                      FROM historialpago h WHERE h.IdInstitucion = ?";
         // The namespace is an exact match. General audit records (including login) never qualify.
         $json = static fn (string $key): string => "NULLIF(JSON_UNQUOTE(JSON_EXTRACT(CASE WHEN JSON_VALID(b.detalle) THEN b.detalle ELSE NULL END, '$.$key')), 'null')";
         if ($this->db->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') {
             $json = static fn (string $key): string => "JSON_EXTRACT(CASE WHEN JSON_VALID(b.detalle) THEN b.detalle ELSE NULL END, '$.$key')";
         }
+        $roles = implode(', ', AccountingAudit::WRITER_ROLES);
+        $actorRole = $json('actor_role');
+        $operation = $json('operation');
         $changes = "SELECT 'M', b.id_bitacora, b.fecha_hora, b.id_usuario, CAST({$json('affected')} AS UNSIGNED),
                      CASE WHEN {$json('operation')} LIKE 'TARIFA%' THEN 'TARIFA' ELSE 'AJUSTE' END,
                      {$json('operation')}, {$json('reference_type')}, CAST({$json('reference')} AS UNSIGNED),
-                     {$json('concept')}, NULL, {$json('before')}, {$json('after')}, NULL, NULL, NULL, {$json('details')}
-                     FROM bitacora b WHERE b.tabla_afectada = ? AND b.accion = ? AND JSON_VALID(b.detalle) = 1";
+                     {$json('concept')}, NULL, {$json('before')}, {$json('after')}, NULL, NULL, NULL, {$json('details')}, CAST($actorRole AS UNSIGNED)
+                     FROM bitacora b WHERE b.tabla_afectada = ? AND b.accion = ? AND JSON_VALID(b.detalle) = 1
+                     AND (
+                       CAST($actorRole AS UNSIGNED) IN ($roles)
+                       OR ($actorRole IS NULL AND (
+                         $operation NOT IN ('IMPORTE_PEDIDO','IMPORTE_DERIVADO','CAMBIO_PEDIDO','ANULACION_DERIVADA','AJUSTE_ALOJAMIENTO')
+                         OR EXISTS (SELECT 1 FROM tienetipor r WHERE r.IdUsrA = b.id_usuario AND r.IdTipousrA IN ($roles))
+                       ))
+                     )";
         $parts = [$payment, $changes];
         $args = [$inst, AccountingAudit::NAMESPACE . $inst, AccountingAudit::ACTION];
 
@@ -63,7 +73,7 @@ final class AccountingMovementReader
                          'AJUSTE', 'PRECIO_HISTORICO', 'tramo', a.IdAlojamiento,
                          CONCAT('Precio del tramo de alojamiento #', a.historia), NULL, NULL,
                          TRIM(SUBSTRING_INDEX(SUBSTRING_INDEX(b.detalle, ' en tramo ID: ', 1), ' a ', -1)),
-                         NULL, NULL, NULL, NULL
+                         NULL, NULL, NULL, NULL, NULL
                          FROM bitacora b
                          INNER JOIN alojamiento a ON a.IdAlojamiento = CAST(SUBSTRING_INDEX(b.detalle, ' en tramo ID: ', -1) AS UNSIGNED)
                          WHERE a.IdInstitucion = ? AND b.accion = 'UPDATE' AND b.tabla_afectada = 'alojamiento'
@@ -73,7 +83,7 @@ final class AccountingMovementReader
                          CAST(SUBSTRING_INDEX(SUBSTRING_INDEX(b.detalle, ' inst=', 1), 'historia=', -1) AS UNSIGNED),
                          'Total del alojamiento', NULL, NULL,
                          TRIM(SUBSTRING_INDEX(SUBSTRING_INDEX(b.detalle, ' (admin ', 1), '→ ', -1)),
-                         NULL, NULL, NULL, NULL
+                         NULL, NULL, NULL, NULL, NULL
                          FROM bitacora b WHERE b.accion = 'UPDATE' AND b.tabla_afectada = 'alojamiento'
                          AND b.detalle REGEXP '^Fijar total cuenta historia=[0-9]+ inst=[0-9]+ → [0-9]+([.][0-9]+)? [(]admin [0-9]+[)]$'
                          AND CAST(SUBSTRING_INDEX(SUBSTRING_INDEX(b.detalle, ' → ', 1), ' inst=', -1) AS UNSIGNED) = ?";

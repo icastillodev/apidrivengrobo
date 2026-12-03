@@ -3,6 +3,7 @@ namespace App\Controllers;
 
 use App\Models\Precios\PreciosModel;
 use App\Utils\Auditoria;
+use App\Utils\AccountingAudit;
 use App\Utils\AlojamientoCobro;
 use App\Utils\ModulosInstitucion;
 
@@ -66,6 +67,7 @@ class PreciosController {
 
         try {
             $sesion = Auditoria::getDatosSesion();
+            AccountingAudit::requireWriter($sesion);
             $titulo = $input['tituloprecios'] ?? '';
             $alojModo = $input['alojamiento_cobro_modo'] ?? null;
 
@@ -79,6 +81,9 @@ class PreciosController {
 
             $success = $this->model->updateTariff($input['data'], $titulo, $instId, $alojModo);
             echo json_encode(['status' => $success ? 'success' : 'error']);
+        } catch (\DomainException $e) {
+            http_response_code(403);
+            echo json_encode(['status' => 'error', 'message' => $e->getMessage()]);
         } catch (\Exception $e) {
             http_response_code(500);
             echo json_encode(['status' => 'error', 'message' => $e->getMessage()]);
@@ -96,6 +101,7 @@ class PreciosController {
 
         try {
             $sesion = Auditoria::getDatosSesion();
+            AccountingAudit::requireWriter($sesion);
             $instId = (int) ($sesion['instId'] ?? 0);
             if ($instId <= 0 && (int) ($sesion['role'] ?? 0) === 1) {
                 $override = (int) ($input['instId'] ?? $input['inst'] ?? 0);
@@ -114,6 +120,9 @@ class PreciosController {
                 'status' => 'success',
                 'alojamiento_cobro_modo' => AlojamientoCobro::getModoInst($this->db, $instId),
             ]);
+        } catch (\DomainException $e) {
+            http_response_code(403);
+            echo json_encode(['status' => 'error', 'message' => $e->getMessage()]);
         } catch (\Exception $e) {
             http_response_code(400);
             echo json_encode(['status' => 'error', 'message' => 'No se pudo guardar el modo de cobro']);

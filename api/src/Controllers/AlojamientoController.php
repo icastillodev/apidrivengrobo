@@ -3,6 +3,7 @@ namespace App\Controllers;
 
 use App\Models\Alojamiento\AlojamientoModel;
 use App\Utils\Auditoria;
+use App\Utils\AccountingAudit;
 use App\Utils\AlojamientoListMetadata;
 use App\Utils\ModulosInstitucion;
 use App\Utils\Traits\ModuloInstitucionGuardTrait;
@@ -278,9 +279,13 @@ public function getTiposPorEspecie() {
 
         try {
             $sesion = Auditoria::getDatosSesion();
+            AccountingAudit::requireWriter($sesion);
             $this->enforceModuloSesionOrExit($sesion, 'alojamientos');
             $this->model->updatePrice($data['IdAlojamiento'], $data['precio'], (int) $sesion['instId'], (int) $sesion['userId']);
             echo json_encode(['status' => 'success']);
+        } catch (\DomainException $e) {
+            http_response_code(403);
+            echo json_encode(['status' => 'error', 'message' => $e->getMessage()]);
         } catch (\Exception $e) {
             http_response_code(500);
             echo json_encode(['status' => 'error', 'message' => $e->getMessage()]);

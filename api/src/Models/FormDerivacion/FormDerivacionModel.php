@@ -513,10 +513,11 @@ class FormDerivacionModel
                                         WHERE IdFormularioDerivacion = ?")
                              ->execute([$idDeriv]);
                     if ($account && (int) $account['estado_cobro'] !== 4 && ((float) $account['monto_total'] || (float) $account['monto_pagado'])) {
+                        $previousStatus = [1 => 'Sin pagar', 2 => 'Pago parcial', 3 => 'Pagado'][(int) $account['estado_cobro']] ?? null;
                         AccountingAudit::change($this->db, (int) $account['IdInstitucionCobradora'], $usrAccion, 'ANULACION_DERIVADA',
                             'derivado', (int) $idformADerivado, 'Anulación de la facturación derivada', null, null,
                             (int) $account['IdUsrSolicitante'], [
-                                ['field' => 'Estado del cobro', 'before' => null, 'after' => 'Anulado'],
+                                ['field' => 'Estado del cobro', 'before' => $previousStatus, 'after' => 'Anulado'],
                                 ['field' => 'Importe registrado', 'before' => null, 'after' => $account['monto_total']],
                                 ['field' => 'Importe registrado como pagado', 'before' => null, 'after' => $account['monto_pagado']],
                             ]);

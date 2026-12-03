@@ -6,7 +6,7 @@ const copy = {
         title: 'Historial contable', subtitle: 'Movimientos de la institución, del más reciente al más antiguo.',
         export: 'Exportar CSV', type: 'Tipo de movimiento', all: 'Todos', searchLabel: 'Buscar movimientos',
         searchPlaceholder: 'N.º de movimiento, referencia o detalle', search: 'Buscar', clear: 'Limpiar',
-        date: 'Fecha y hora', movement: 'Movimiento', amount: 'Importe', actor: 'Realizado por', detail: 'Detalle',
+        date: 'Fecha y hora', movement: 'Movimiento', amount: 'Importe', actor: 'Realizado por', actorRole: 'Perfil al momento del cambio', detail: 'Detalle',
         back: 'Anterior', next: 'Siguiente', close: 'Cerrar', see: 'Ver detalle',
         loading: 'Cargando movimientos…', empty: 'No hay movimientos para esta búsqueda.',
         loadError: 'No se pudo cargar el historial contable. Probá de nuevo.',
@@ -15,7 +15,7 @@ const copy = {
         AJUSTE: 'Ajuste de importe', TARIFA: 'Cambio de tarifario', OTRO: 'Otro movimiento',
         reference: 'Referencia', affected: 'Cuenta afectada', transfer: 'Transferencia', note: 'Comentario',
         receipt: 'Comprobante', previous: 'Importe anterior', current: 'Importe nuevo',
-        unknown: 'No registrado', historical: 'Registro anterior. No se guardó el importe previo.',
+        unknown: 'No registrado', historical: 'Este registro antiguo solo guardó el importe nuevo. No confirma qué había antes.',
         pedido: 'Pedido', alojamiento: 'Alojamiento', tramo: 'Tramo', derivado: 'Pedido derivado',
         tarifario: 'Tarifario', institucion: 'Institución', user: 'Usuario', change: 'Cambio',
         operation: 'Operación registrada', PAGO_ALOJ: 'Abono de alojamiento', LIQUIDACION_ALOJ: 'Liquidación de alojamiento',
@@ -25,7 +25,7 @@ const copy = {
         title: 'Accounting history', subtitle: 'Institution transactions, newest first.',
         export: 'Export CSV', type: 'Transaction type', all: 'All', searchLabel: 'Search transactions',
         searchPlaceholder: 'Transaction number, reference or detail', search: 'Search', clear: 'Clear',
-        date: 'Date and time', movement: 'Transaction', amount: 'Amount', actor: 'Performed by', detail: 'Details',
+        date: 'Date and time', movement: 'Transaction', amount: 'Amount', actor: 'Performed by', actorRole: 'Role at time of change', detail: 'Details',
         back: 'Previous', next: 'Next', close: 'Close', see: 'View details',
         loading: 'Loading transactions…', empty: 'No transactions match your search.',
         loadError: 'Could not load accounting history. Try again.', exportError: 'Could not export accounting history.',
@@ -43,7 +43,7 @@ const copy = {
         title: 'Histórico contábil', subtitle: 'Movimentações da instituição, das mais recentes às mais antigas.',
         export: 'Exportar CSV', type: 'Tipo de movimentação', all: 'Todas', searchLabel: 'Buscar movimentações',
         searchPlaceholder: 'Número da movimentação, referência ou detalhe', search: 'Buscar', clear: 'Limpar',
-        date: 'Data e hora', movement: 'Movimentação', amount: 'Valor', actor: 'Realizado por', detail: 'Detalhes',
+        date: 'Data e hora', movement: 'Movimentação', amount: 'Valor', actor: 'Realizado por', actorRole: 'Perfil no momento da alteração', detail: 'Detalhes',
         back: 'Anterior', next: 'Próxima', close: 'Fechar', see: 'Ver detalhes',
         loading: 'Carregando movimentações…', empty: 'Nenhuma movimentação corresponde à busca.',
         loadError: 'Não foi possível carregar o histórico contábil. Tente novamente.',
@@ -125,6 +125,9 @@ function showDetail(row) {
         add(text('current'), present(row.new_amount) ? valueDisplay(row.new_amount) : text('unknown'));
     }
     add(text('actor'), actorName(row));
+    const role = Number(row.actor_role);
+    const roles = { 1: 'GeckoDev', 2: 'Superadmin', 4: 'Admin', 5: 'Asistente', 6: 'Laboratorio' };
+    if (roles[role]) add(text('actorRole'), window.txt?.roles?.[role] || roles[role]);
     add(text('affected'), row.affected || (Number(row.affected_id) > 0 ? `${text('user')} #${row.affected_id}` : ''));
     add(text('transfer'), row.transfer);
     add(text('note'), row.note);

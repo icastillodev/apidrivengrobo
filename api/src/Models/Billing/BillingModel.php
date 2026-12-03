@@ -2322,16 +2322,15 @@ public function updateBalance($idUsr, $inst, $monto, $adminId, ?string $transfer
             $unitSql = 'SELECT PrecioMomentoInsumo AS price FROM forminsumo WHERE IdForminsumo = ?';
             $beforeUnit = AccountingAudit::snapshot($this->db, $unitSql, [$idForminsumo], true);
             $totalSql = 'SELECT preciototal AS total FROM precioinsumosformulario WHERE idPrecioinsumosformulario = ?';
-            $beforeTotal = AccountingAudit::snapshot($this->db, $totalSql, [(int) $row['idPrecioinsumosformulario']], true);
+            $idPif = (int) $row['idPrecioinsumosformulario'];
+            $beforeTotal = AccountingAudit::snapshot($this->db, $totalSql, [$idPif], true);
+            $sumSql = 'SELECT ROUND(COALESCE(SUM(fi.cantidad * COALESCE(fi.PrecioMomentoInsumo, 0)), 0), 2)
+                       FROM forminsumo fi WHERE fi.idPrecioinsumosformulario = ?';
+            $visibleBefore = $beforeTotal['total'] ?? AccountingAudit::value($this->db, $sumSql, [$idPif]);
             $upd = $this->db->prepare('UPDATE forminsumo SET PrecioMomentoInsumo = ? WHERE IdForminsumo = ?');
             $upd->execute([$precioUnitario, $idForminsumo]);
 
-            $idPif = (int)$row['idPrecioinsumosformulario'];
-            $sumStmt = $this->db->prepare(
-                'SELECT ROUND(COALESCE(SUM(fi.cantidad * COALESCE(fi.PrecioMomentoInsumo, 0)), 0), 2) FROM forminsumo fi WHERE fi.idPrecioinsumosformulario = ?'
-            );
-            $sumStmt->execute([$idPif]);
-            $nuevoTotal = round((float)$sumStmt->fetchColumn(), 2);
+            $nuevoTotal = (float) AccountingAudit::value($this->db, $sumSql, [$idPif]);
             $totalpago = round((float)($row['totalpago'] ?? 0), 2);
 
             if ($nuevoTotal + 0.0001 < $totalpago) {
@@ -2343,7 +2342,7 @@ public function updateBalance($idUsr, $inst, $monto, $adminId, ?string $transfer
 
             $afterUnit = AccountingAudit::snapshot($this->db, $unitSql, [$idForminsumo]);
             AccountingAudit::change($this->db, $instId, $adminId, 'CAMBIO_PRECIO', 'pedido', $idformA,
-                'Precio de insumo · línea #' . $idForminsumo, $beforeTotal['total'] ?? null,
+                'Total del pedido · precio de la línea #' . $idForminsumo, $visibleBefore,
                 AccountingAudit::value($this->db, $totalSql, [$idPif]), null,
                 AccountingAudit::differences($beforeUnit ?? [], $afterUnit ?? [], ['price' => 'Precio unitario']));
             Auditoria::log($this->db, 'UPDATE', 'forminsumo', "Precio unitario línea IdForminsumo={$idForminsumo} form #{$idformA} → {$precioUnitario}; preciototal pif #{$idPif}={$nuevoTotal}");
@@ -3799,7 +3798,8 @@ public function updateBalance($idUsr, $inst, $monto, $adminId, ?string $transfer
 
         $this->db->beginTransaction();
         try {
-            $sql = "SELECT a.IdAlojamiento, COALESCE(a.cuentaapagar, 0) AS cuentaapagar, COALESCE(a.totalpago, 0) AS totalpago
+            $sql = "SELECT a.IdAlojamiento, a.cuentaapagar, a.totalpago, a.fechavisado, a.hastafecha,
+                           a.finalizado, a.CantidadCaja, a.PrecioCajaMomento, a.IdTipoAlojamiento
                     FROM alojamiento a
                     WHERE a.historia = ? AND a.IdInstitucion = ?
                     ORDER BY a.IdAlojamiento ASC FOR UPDATE";
@@ -3810,6 +3810,9 @@ public function updateBalance($idUsr, $inst, $monto, $adminId, ?string $transfer
                 throw new \RuntimeException('billing_fijar_aloj_no_encontrado');
             }
 
+            $date = date('Y-m-d');
+            $storedBefore = (float) array_sum(array_column($rows, 'cuentaapagar'));
+            $before = $this->auditHousingBillTotal($rows, $instId, $date, $storedBefore);
             $maxPago = 0.0;
             foreach ($rows as $r) {
                 $maxPago = max($maxPago, (float) ($r['totalpago'] ?? 0));
@@ -3845,10 +3848,28 @@ public function updateBalance($idUsr, $inst, $monto, $adminId, ?string $transfer
             foreach ($rows as $i => $r) {
                 $upd->execute([max(0.0, (float) $alloc[$i]), (int) $r['IdAlojamiento'], $instId]);
             }
-            $savedTotal = AccountingAudit::value($this->db,
-                'SELECT SUM(cuentaapagar) FROM alojamiento WHERE historia = ? AND IdInstitucion = ?', [$historia, $instId]);
+            // Read it back: some installations store cuentaapagar in whole units.
+            $stmt->execute([$historia, $instId]);
+            $savedRows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+            $storedAfter = (float) array_sum(array_column($savedRows, 'cuentaapagar'));
+            $after = $this->auditHousingBillTotal($savedRows, $instId, $date, $storedAfter);
+            $details = AccountingAudit::differences(
+                ['mode' => $storedBefore > 0 ? 'Total manual' : 'Cálculo automático'],
+                ['mode' => $storedAfter > 0 ? 'Total manual' : 'Cálculo automático'],
+                ['mode' => 'Origen del importe']
+            );
+            $savedBySegment = array_column($savedRows, 'cuentaapagar', 'IdAlojamiento');
+            if (count($rows) > 1) {
+                foreach ($rows as $row) {
+                    $segment = (int) $row['IdAlojamiento'];
+                    $details = array_merge($details, AccountingAudit::differences(
+                        ['amount' => $row['cuentaapagar']], ['amount' => $savedBySegment[$segment] ?? null],
+                        ['amount' => 'Importe manual del tramo #' . $segment]
+                    ));
+                }
+            }
             AccountingAudit::change($this->db, $instId, $adminId, 'CAMBIO_PRECIO', 'alojamiento',
-                $historia, 'Total del alojamiento', array_sum(array_column($rows, 'cuentaapagar')), $savedTotal);
+                $historia, 'Total del alojamiento', $before, $after, null, $details);
             $this->db->commit();
         } catch (\Exception $e) {
             if ($this->db->inTransaction()) {
@@ -3856,6 +3877,16 @@ public function updateBalance($idUsr, $inst, $monto, $adminId, ?string $transfer
             }
             throw $e;
         }
+    }
+
+    private function auditHousingBillTotal(array $rows, int $instId, string $date, float $stored): float
+    {
+        if ($stored > 0) {
+            return $stored;
+        }
+        usort($rows, static fn ($a, $b) =>
+            [$a['fechavisado'], (int) $a['IdAlojamiento']] <=> [$b['fechavisado'], (int) $b['IdAlojamiento']]);
+        return AlojamientoCobro::resumenFacturable($this->db, $instId, $rows, $date)['total'];
     }
 
     /**
@@ -4044,7 +4075,7 @@ public function updateBalance($idUsr, $inst, $monto, $adminId, ?string $transfer
             foreach ($lines as $i => $ln) {
                 $upd->execute([(float) $newPu[$i], (int) $ln['IdForminsumo']]);
             }
-            $this->updateInsumoTotalWithAudit($idPif, $idformA, $instId, $adminId, $nuevoTotal);
+            $this->updateInsumoTotalWithAudit($idPif, $idformA, $instId, $adminId, $nuevoTotal, $sumW);
             $this->db->commit();
         } catch (\Exception $e) {
             if ($this->db->inTransaction()) {
@@ -4054,7 +4085,7 @@ public function updateBalance($idUsr, $inst, $monto, $adminId, ?string $transfer
         }
     }
 
-    private function updateInsumoTotalWithAudit(int $idPif, int $form, int $inst, int $actor, float $total): void
+    private function updateInsumoTotalWithAudit(int $idPif, int $form, int $inst, int $actor, float $total, ?float $previousLineTotal = null): void
     {
         $sql = 'SELECT preciototal, totalpago FROM precioinsumosformulario WHERE idPrecioinsumosformulario = ?';
         $before = AccountingAudit::snapshot($this->db, $sql, [$idPif], true);
@@ -4064,7 +4095,7 @@ public function updateBalance($idUsr, $inst, $monto, $adminId, ?string $transfer
         $this->db->prepare('UPDATE precioinsumosformulario SET preciototal = ? WHERE idPrecioinsumosformulario = ?')
             ->execute([$total, $idPif]);
         AccountingAudit::change($this->db, $inst, $actor, 'CAMBIO_PRECIO', 'pedido', $form,
-            'Total del pedido de insumos', $before['preciototal'] ?? null, AccountingAudit::value($this->db, $sql, [$idPif]));
+            'Total del pedido de insumos', $before['preciototal'] ?? $previousLineTotal, AccountingAudit::value($this->db, $sql, [$idPif]));
     }
 
     private function tableExists($tableName) {

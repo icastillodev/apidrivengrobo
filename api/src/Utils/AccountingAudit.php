@@ -13,6 +13,21 @@ final class AccountingAudit
 {
     public const ACTION = 'MOVIMIENTO_CONTABLE';
     public const NAMESPACE = 'contable:';
+    // Mismos perfiles habilitados para operar en Facturación.
+    public const WRITER_ROLES = [1, 2, 4, 5, 6];
+
+    public static function canWrite(array $session): bool
+    {
+        return (int) ($session['userId'] ?? 0) > 0
+            && in_array((int) ($session['role'] ?? 0), self::WRITER_ROLES, true);
+    }
+
+    public static function requireWriter(array $session): void
+    {
+        if (!self::canWrite($session)) {
+            throw new \DomainException('Tu perfil no tiene permiso para hacer cambios contables.');
+        }
+    }
 
     public static function actor(): ?int
     {
@@ -27,6 +42,16 @@ final class AccountingAudit
         PDO $db, int $institution, ?int $actor, string $operation, string $referenceType, int $reference,
         string $concept, $before, $after, ?int $affected = null, array $details = []
     ): void {
+        // A normal request can update its calculated estimate without becoming a financial adjustment.
+        // An affected account or someone passed by the caller must never become the author.
+        try {
+            $session = Auditoria::getDatosSesion();
+        } catch (AuthenticationException $e) {
+            return;
+        }
+        if (!self::canWrite($session) || (int) ($session['userId'] ?? 0) !== $actor) {
+            return;
+        }
         if ($institution < 1 || !$db->inTransaction()) {
             throw new \LogicException('El movimiento contable requiere institución y transacción.');
         }
@@ -38,11 +63,11 @@ final class AccountingAudit
         $json = json_encode([
             'operation' => $operation, 'reference_type' => $referenceType, 'reference' => $reference,
             'concept' => $concept, 'before' => $before, 'after' => $after,
-            'affected' => $affected, 'details' => $details,
+            'affected' => $affected, 'details' => $details, 'actor_role' => (int) $session['role'],
         ], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
         $stmt = $db->prepare('INSERT INTO bitacora (id_usuario, accion, tabla_afectada, detalle, fecha_hora)
                              VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)');
-        $stmt->execute([$actor ?? 0, self::ACTION, self::NAMESPACE . $institution, $json]);
+        $stmt->execute([$actor, self::ACTION, self::NAMESPACE . $institution, $json]);
     }
 
     /** Reads what was actually persisted, including rounding by the database. */

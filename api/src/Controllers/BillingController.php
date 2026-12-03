@@ -6,6 +6,7 @@ use App\Models\Billing\BillingAuditReader;
 use App\Models\Billing\AccountingMovementReader;
 use App\Services\Billing\AlojamientoPaymentService;
 use App\Utils\Auditoria;
+use App\Utils\AccountingAudit;
 use App\Utils\BackblazeB2;
 use App\Utils\ComunicacionArchivoValidacion;
 
@@ -25,9 +26,14 @@ class BillingController {
 
     private function assertBillingWritable(array $sesion): void {
         $role = (int) ($sesion['role'] ?? 0);
-        if ($role === self::ROLE_CONTADOR) {
+        if (!AccountingAudit::canWrite($sesion)) {
             http_response_code(403);
-            $this->sendError('Su rol (Contador) es solo lectura: no puede modificar saldos ni pagos.');
+            $this->jsonResponse('error', [
+                'code' => 'billing_fijar_sin_permiso',
+                'message' => $role === self::ROLE_CONTADOR
+                    ? 'Su rol (Contador) es solo lectura: no puede modificar saldos ni pagos.'
+                    : 'Tu perfil no tiene permiso para hacer cambios contables.',
+            ]);
         }
     }
 
@@ -933,6 +939,7 @@ class BillingController {
         $f = $this->getRequestData();
         try {
             $sesion = Auditoria::getDatosSesion();
+            $this->assertBillingWritable($sesion);
             $items = $f['items'] ?? [];
             if (empty($items)) {
                 $this->sendError('No hay ítems seleccionados para pagar.');
@@ -951,6 +958,7 @@ class BillingController {
 
         try {
             $sesion = Auditoria::getDatosSesion();
+            $this->assertBillingWritable($sesion);
             $res = $this->model->procesarAjustePago($input['id'], $input['monto'], $input['accion'], $sesion['userId'], $sesion['instId']);
             if ($res) $this->jsonResponse('success', 'Transacción procesada');
             else $this->jsonResponse('error', 'Error de BD');
@@ -963,6 +971,7 @@ class BillingController {
 
         try {
             $sesion = Auditoria::getDatosSesion();
+            $this->assertBillingWritable($sesion);
             $res = $this->model->procesarAjustePagoInsumo($input['id'], $input['monto'], $input['accion'], $sesion['userId'], $sesion['instId']);
             if ($res) {
                 $this->jsonResponse('success', 'Pago de insumo procesado');
@@ -1094,6 +1103,7 @@ class BillingController {
         }
         try {
             $sesion = Auditoria::getDatosSesion();
+            $this->assertBillingWritable($sesion);
             $this->model->updateInsumoLinePrecioMomento(
                 (int)$input['idForminsumo'],
                 (float)$input['precio_unitario'],
@@ -1207,6 +1217,7 @@ class BillingController {
         }
         try {
             $sesion = Auditoria::getDatosSesion();
+            $this->assertBillingWritable($sesion);
             $this->model->updateInsumoPedidoPrecioTotal(
                 (int) $f['id'],
                 (float) $f['total'],
@@ -1231,6 +1242,7 @@ class BillingController {
         }
         try {
             $sesion = Auditoria::getDatosSesion();
+            $this->assertBillingWritable($sesion);
             $this->model->updateFormularioPrecioTotal(
                 (int) $f['id'],
                 (float) $f['total'],
@@ -1656,7 +1668,7 @@ class BillingController {
         fwrite($out, "\xEF\xBB\xBF");
         if ($movements) {
             fputcsv($out, ['Movimiento', 'Fecha y hora', 'Tipo', 'Operación', 'Concepto', 'Referencia', 'Monto', 'Anterior', 'Nuevo',
-                'Realizado por', 'Cuenta afectada', 'Transferencia', 'Comentario', 'Comprobante', 'Detalle'], ';');
+                'Realizado por', 'Perfil al momento del cambio', 'Cuenta afectada', 'Transferencia', 'Comentario', 'Comprobante', 'Detalle'], ';');
         } else {
             fputcsv($out, ['ID','Fecha','Administrador','Investigador','Tipo','Referencia','Transferencia','Comentario','Monto'], ';');
         }
@@ -1675,6 +1687,7 @@ class BillingController {
                     is_numeric($row['previous_amount']) ? (float) $row['previous_amount'] : '',
                     is_numeric($row['new_amount']) ? (float) $row['new_amount'] : '',
                     $safe($row['actor'] ?: ($row['actor_id'] ? '#' . $row['actor_id'] : 'No registrado')),
+                    $safe([1=>'GeckoDev', 2=>'Superadmin', 4=>'Admin', 5=>'Asistente', 6=>'Laboratorio'][(int) ($row['actor_role'] ?? 0)] ?? null),
                     $safe($row['affected'] ?: ($row['affected_id'] ? '#' . $row['affected_id'] : null)),
                     $safe($row['transfer']), $safe($row['note']), $safe($row['receipt']), $safe($row['detail']),
                 ], ';');

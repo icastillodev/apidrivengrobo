@@ -19,7 +19,7 @@ const movements = [
       actor: 'Admin de prueba', affected: 'Ángela Pérez', note: '<img src=x onerror=alert(1)>', transfer: 'TX-44' },
     { source: 'M', movement_id: 900, reference_id: 610, reference_type: 'alojamiento',
       kind: 'AJUSTE', operation: 'CAMBIO_PRECIO', concept: 'Total del alojamiento', previous_amount: '80', new_amount: '120',
-      actor_id: 81, event_date: '2026-12-03 14:42:00', detail: '[{"field":"Diferencia de tramo","before":60,"after":100}]' },
+      actor_id: 81, actor_role: 4, event_date: '2026-12-03 14:42:00', detail: '[{"field":"Diferencia de tramo","before":60,"after":100}]' },
 ];
 const shell = {
     '/dist/js/auth.js': `export const Auth = {checkAccess: roles=>roles.includes(2),
@@ -190,7 +190,7 @@ try {
     await page.locator('#filter-type').selectOption('AJUSTE');
     await page.waitForFunction(() => document.querySelectorAll('#table-body-historial tr').length === 1);
     await grid.getByRole('button', { name: 'Ver detalle M-900' }).click();
-    for (const label of ['Importe anterior', 'Importe nuevo', 'Usuario #81', 'Diferencia de tramo']) {
+    for (const label of ['Importe anterior', 'Importe nuevo', 'Usuario #81', 'Perfil al momento del cambio', 'Admin', 'Diferencia de tramo']) {
         await detail.getByText(label, { exact: true }).waitFor();
     }
     await detail.getByRole('button', { name: 'Cerrar' }).click();
