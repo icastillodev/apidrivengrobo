@@ -1,6 +1,8 @@
 <?php
 namespace App\Models\FormDerivacion;
 
+use App\Utils\AccountingAudit;
+
 use PDO;
 use Exception;
 use App\Utils\Auditoria;
@@ -185,6 +187,12 @@ class FormDerivacionModel
                                                IdUsrSolicitante, tipo_formulario, monto_total, monto_pagado, estado_cobro)
                                                VALUES (?, ?, ?, ?, ?, ?, ?, 0, 1)");
                 $stmtFac->execute([$idformA, $idDeriv, $instDestino, $instOrigen, $usrOrigen, $tipo, $montoTotal]);
+                $savedAmount = AccountingAudit::value($this->db,
+                    'SELECT monto_total FROM facturacion_formulario_derivado WHERE IdFormularioDerivacion = ?', [$idDeriv]);
+                if ((float) $savedAmount != 0.0) {
+                    AccountingAudit::change($this->db, $instDestino, $usrOrigen, 'IMPORTE_DERIVADO', 'derivado', (int) $idformA,
+                        'Importe de la facturación derivada', null, $savedAmount, $usrOrigen);
+                }
             }
 
             Auditoria::logManual($this->db, $usrOrigen, 'FORM_DERIVE', 'formulario_derivacion', "Formulario #{$idformA} derivado a institución #{$instDestino} (misma id)");
@@ -497,10 +505,22 @@ class FormDerivacionModel
                 }
 
                 if (self::tableExists($this->db, 'facturacion_formulario_derivado') && $action !== 'return') {
+                    $account = AccountingAudit::snapshot($this->db,
+                        'SELECT IdInstitucionCobradora, IdUsrSolicitante, monto_total, monto_pagado, estado_cobro
+                         FROM facturacion_formulario_derivado WHERE IdFormularioDerivacion = ?', [$idDeriv], true);
                     $this->db->prepare("UPDATE facturacion_formulario_derivado
                                         SET estado_cobro = 4
                                         WHERE IdFormularioDerivacion = ?")
                              ->execute([$idDeriv]);
+                    if ($account && (int) $account['estado_cobro'] !== 4 && ((float) $account['monto_total'] || (float) $account['monto_pagado'])) {
+                        AccountingAudit::change($this->db, (int) $account['IdInstitucionCobradora'], $usrAccion, 'ANULACION_DERIVADA',
+                            'derivado', (int) $idformADerivado, 'Anulación de la facturación derivada', null, null,
+                            (int) $account['IdUsrSolicitante'], [
+                                ['field' => 'Estado del cobro', 'before' => null, 'after' => 'Anulado'],
+                                ['field' => 'Importe registrado', 'before' => null, 'after' => $account['monto_total']],
+                                ['field' => 'Importe registrado como pagado', 'before' => null, 'after' => $account['monto_pagado']],
+                            ]);
+                    }
                 }
 
                 $bitacoraAccion = ($action === 'return') ? 'FORM_DERIVE_RETURN' : (($action === 'reject') ? 'FORM_DERIVE_REJECT' : 'FORM_DERIVE_CANCEL');

@@ -279,7 +279,7 @@ public function getTiposPorEspecie() {
         try {
             $sesion = Auditoria::getDatosSesion();
             $this->enforceModuloSesionOrExit($sesion, 'alojamientos');
-            $this->model->updatePrice($data['IdAlojamiento'], $data['precio']);
+            $this->model->updatePrice($data['IdAlojamiento'], $data['precio'], (int) $sesion['instId'], (int) $sesion['userId']);
             echo json_encode(['status' => 'success']);
         } catch (\Exception $e) {
             http_response_code(500);

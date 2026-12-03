@@ -1,6 +1,8 @@
 <?php
 namespace App\Models\Precios;
 
+use App\Utils\AccountingAudit;
+
 use App\Utils\AlojamientoCobro;
 
 class PreciosModel {
@@ -111,16 +113,21 @@ class PreciosModel {
             || !AlojamientoCobro::hasColumn($this->db, 'institucion', 'AlojamientoCobroModo')) {
             return false;
         }
-        $norm = AlojamientoCobro::normalizeModo($modo);
-        $this->db->prepare('UPDATE institucion SET AlojamientoCobroModo = ? WHERE IdInstitucion = ?')
-            ->execute([$norm, $instId]);
-        \App\Utils\Auditoria::log(
-            $this->db,
-            'UPDATE',
-            'institucion',
-            'Modo cobro alojamiento: ' . $norm . ' (inst ' . $instId . ')'
-        );
-        return true;
+        return AccountingAudit::transaction($this->db, function () use ($instId, $modo) {
+            $this->saveBillingMode($instId, AlojamientoCobro::normalizeModo($modo));
+            return true;
+        });
+    }
+
+    private function saveBillingMode(int $inst, string $mode): void
+    {
+        $sql = 'SELECT AlojamientoCobroModo AS mode FROM institucion WHERE IdInstitucion = ?';
+        $before = AccountingAudit::snapshot($this->db, $sql, [$inst], true);
+        $this->db->prepare('UPDATE institucion SET AlojamientoCobroModo = ? WHERE IdInstitucion = ?')->execute([$mode, $inst]);
+        $after = AccountingAudit::snapshot($this->db, $sql, [$inst]);
+        AccountingAudit::change($this->db, $inst, AccountingAudit::actor(), 'TARIFA_MODO', 'institucion', $inst,
+            'Modo de cobro de alojamientos', null, null, null,
+            AccountingAudit::differences($before ?? [], $after ?? [], ['mode' => 'Modo de cobro']));
     }
 
     public function updateTariff($items, $tituloprecios, $instId, ?string $alojamientoCobroModo = null) {
@@ -132,52 +139,13 @@ class PreciosModel {
             if ($alojamientoCobroModo !== null
                 && AlojamientoCobro::hasColumn($this->db, 'institucion', 'AlojamientoCobroModo')
                 && AlojamientoCobro::instTrazabilidadHabilitada($this->db, (int) $instId)) {
-                $modo = AlojamientoCobro::normalizeModo($alojamientoCobroModo);
-                $this->db->prepare('UPDATE institucion SET AlojamientoCobroModo = ? WHERE IdInstitucion = ?')
-                    ->execute([$modo, $instId]);
+                $this->saveBillingMode((int) $instId, AlojamientoCobro::normalizeModo($alojamientoCobroModo));
             }
 
             foreach ($items as $item) {
-                $precio = isset($item['precio']) ? (float)$item['precio'] : 0;
-                $id = $item['id'] ?? null;
-
-                if (!$id) continue;
-
-                switch ($item['type']) {
-                    case 'especie':
-                        $this->db->prepare("UPDATE especiee SET Panimal = ? WHERE idespA = ?")->execute([$precio, $id]);
-                        break;
-                    case 'subespecie':
-                        $this->db->prepare("UPDATE subespecie SET Psubanimal = ? WHERE idsubespA = ?")->execute([$precio, $id]);
-                        break;
-                    case 'alojamiento':
-                        $this->db->prepare('UPDATE tipoalojamiento SET PrecioXunidad = ? WHERE IdTipoAlojamiento = ?')
-                            ->execute([$precio, $id]);
-                        if (AlojamientoCobro::hasColumn($this->db, 'tipoalojamiento', 'PrecioXSujeto')) {
-                            $this->db->prepare('UPDATE tipoalojamiento SET PrecioXSujeto = ? WHERE IdTipoAlojamiento = ?')
-                                ->execute([$precio, $id]);
-                        }
-                        if (isset($item['cobro_modo'])
-                            && AlojamientoCobro::hasColumn($this->db, 'tipoalojamiento', 'AlojamientoCobroModo')
-                            && AlojamientoCobro::instTrazabilidadHabilitada($this->db, (int) $instId)) {
-                            $modoTipo = AlojamientoCobro::normalizeModo((string) $item['cobro_modo']);
-                            $this->db->prepare(
-                                'UPDATE tipoalojamiento SET AlojamientoCobroModo = ? WHERE IdTipoAlojamiento = ?'
-                            )->execute([$modoTipo, $id]);
-                        }
-                        break;
-                    case 'servicio': 
-                        $this->db->prepare("UPDATE serviciosinst SET Precio = ? WHERE IdServicioInst = ?")->execute([$precio, $id]);
-                        break;
-                    case 'insumo':
-                        $this->db->prepare("UPDATE insumo SET PrecioInsumo = ? WHERE idInsumo = ?")->execute([$precio, $id]);
-                        break;
-                    case 'insumo-exp':
-                        $this->db->prepare("UPDATE insumoexperimental SET PrecioInsumo = ? WHERE IdInsumoexp = ?")->execute([$precio, $id]);
-                        break;
-                }
+                $this->updateTariffItem($item, (int) $instId);
             }
-            
+
             \App\Utils\Auditoria::log($this->db, 'UPDATE', 'precios_multiples', "Modificó el Tarifario Financiero ($tituloprecios)");
             
             $this->db->commit();
@@ -187,5 +155,56 @@ class PreciosModel {
             $this->db->rollBack();
             throw new \Exception("Error en BD actualizando tarifas: " . $e->getMessage());
         }
+    }
+
+    private function updateTariffItem(array $item, int $inst): void
+    {
+        // Identifiers come from these fixed maps, never from the request.
+        $specs = [
+            'especie' => ['especiee', 'idespA', 'EspeNombreA', 'Panimal', false, 'Especie'],
+            'subespecie' => ['subespecie', 'idsubespA', 'SubEspeNombreA', 'Psubanimal', true, 'Subespecie'],
+            'alojamiento' => ['tipoalojamiento', 'IdTipoAlojamiento', 'NombreTipoAlojamiento', 'PrecioXunidad', true, 'Tipo de alojamiento'],
+            'servicio' => ['serviciosinst', 'IdServicioInst', 'NombreServicioInst', 'Precio', false, 'Servicio'],
+            'insumo' => ['insumo', 'idInsumo', 'NombreInsumo', 'PrecioInsumo', false, 'Insumo'],
+            'insumo-exp' => ['insumoexperimental', 'IdInsumoexp', 'NombreInsumo', 'PrecioInsumo', false, 'Insumo experimental'],
+        ];
+        $type = $item['type'] ?? '';
+        $id = (int) ($item['id'] ?? 0);
+        if ($id <= 0 || !isset($specs[$type])) {
+            return;
+        }
+        [$table, $key, $name, $priceColumn, $scopedBySpecies, $label] = $specs[$type];
+        $price = (float) ($item['precio'] ?? 0);
+        $extraColumns = $updates = $fields = [];
+        if ($type === 'alojamiento') {
+            if (AlojamientoCobro::hasColumn($this->db, $table, 'PrecioXSujeto')) {
+                $extraColumns[] = 'c.PrecioXSujeto AS subject_price';
+                $updates['PrecioXSujeto'] = $price;
+                $fields['subject_price'] = 'Tarifa por sujeto/día';
+            }
+            if (isset($item['cobro_modo']) && AlojamientoCobro::hasColumn($this->db, $table, 'AlojamientoCobroModo')
+                && AlojamientoCobro::instTrazabilidadHabilitada($this->db, $inst)) {
+                $extraColumns[] = 'c.AlojamientoCobroModo AS mode';
+                $updates['AlojamientoCobroModo'] = AlojamientoCobro::normalizeModo((string) $item['cobro_modo']);
+                $fields['mode'] = 'Modo de cobro';
+            }
+        }
+        $join = $scopedBySpecies ? ' INNER JOIN especiee e ON e.idespA = c.idespA' : '';
+        $scope = $scopedBySpecies ? 'e.IdInstitucion' : 'c.IdInstitucion';
+        $extra = $extraColumns ? ', ' . implode(', ', $extraColumns) : '';
+        $sql = "SELECT c.$name AS label, c.$priceColumn AS price$extra FROM $table c$join WHERE c.$key = ? AND $scope = ?";
+        $before = AccountingAudit::snapshot($this->db, $sql, [$id, $inst], true);
+        if (!$before) {
+            return;
+        }
+
+        $updates = [$priceColumn => $price] + $updates;
+        $set = implode(', ', array_map(static fn ($column) => "$column = ?", array_keys($updates)));
+        // The scoped lookup locked the record and its owning species, when applicable.
+        $this->db->prepare("UPDATE $table SET $set WHERE $key = ?")->execute([...array_values($updates), $id]);
+        $after = AccountingAudit::snapshot($this->db, $sql, [$id, $inst]);
+        AccountingAudit::change($this->db, $inst, AccountingAudit::actor(), 'TARIFA_PRECIO', 'tarifario', $id,
+            $label . ' · ' . $before['label'], $before['price'], $after['price'], null,
+            AccountingAudit::differences($before, $after, $fields));
     }
 }

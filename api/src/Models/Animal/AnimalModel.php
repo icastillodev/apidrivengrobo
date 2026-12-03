@@ -1,6 +1,8 @@
 <?php
 namespace App\Models\Animal;
 
+use App\Utils\AccountingAudit;
+
 use PDO;
 use App\Utils\Auditoria;
 use App\Models\FormDerivacion\FormDerivacionModel;
@@ -846,6 +848,9 @@ public function updateStatus($data) {
 
         $this->db->beginTransaction();
         try {
+            $auditInst = $instIdRequest ?: (int) AccountingAudit::value($this->db, 'SELECT IdInstitucion FROM formularioe WHERE idformA = ?', [$id]);
+            $auditEnabled = $auditInst > 0 && (!$esDerivadoEnDestino || $this->hasTable('facturacion_formulario_derivado'));
+            $auditBefore = $auditEnabled ? AccountingAudit::form($this->db, $auditInst, (int) $id, 'animales', $esDerivadoEnDestino, true) : null;
             // En RED (institución destino), la configuración local se guarda en formulario_derivacion
             // para no modificar datos base del formulario original.
             if ($esDerivadoEnDestino
@@ -967,6 +972,9 @@ public function updateStatus($data) {
                 }
 
                 Auditoria::log($this->db, 'UPDATE_FULL', 'formulario_derivacion', "Configuración RED de Animales #$id actualizada");
+                if ($auditEnabled) {
+                    AccountingAudit::formChange($this->db, $auditInst, (int) $id, 'animales', $esDerivadoEnDestino, $auditBefore);
+                }
                 $this->db->commit();
                 return true;
             }
@@ -1067,6 +1075,9 @@ public function updateStatus($data) {
             }
 
             Auditoria::log($this->db, 'UPDATE_FULL', 'formularioe', "Modificación Administrativa de Pedido de Animales #$id");
+            if ($auditEnabled) {
+                AccountingAudit::formChange($this->db, $auditInst, (int) $id, 'animales', $esDerivadoEnDestino, $auditBefore);
+            }
             $this->db->commit();
             return true;
         } catch (\Exception $e) { $this->db->rollBack(); throw $e; }
@@ -1521,6 +1532,11 @@ public function saveOrder($data) {
             }
 
             Auditoria::log($this->db, 'INSERT', 'formularioe', "Nuevo Pedido de Animales #$idForm creado por usuario {$data['userId']}");
+            $auditValue = AccountingAudit::value($this->db, 'SELECT precioformulario FROM precioformulario WHERE idformA = ?', [$idForm]);
+            if ((float) $auditValue != 0.0) {
+                AccountingAudit::change($this->db, (int) $data['instId'], AccountingAudit::actor(), 'IMPORTE_PEDIDO', 'pedido',
+                    (int) $idForm, 'Importe registrado en el nuevo pedido de animales', null, $auditValue, (int) $data['userId']);
+            }
             $this->db->commit();
             return $idForm;
         } catch (\Exception $e) { $this->db->rollBack(); throw $e; }

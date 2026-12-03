@@ -14,10 +14,12 @@ const project = '/URBE-API-DRIVEN/front';
 const calls = [];
 const routes = ['index', 'depto', 'org', 'investigador', 'protocolo', 'institucion'];
 const movements = [
-    { IdHistoPago: 901, IdUsrA: 77, IdFormA: 611, TipoHistorial: 'PAGO_ALOJ', Monto: 60,
-      fecha: '2026-12-03 14:58:00', AdminCompleto: 'Admin de prueba', UsrCompleto: 'Ángela Pérez', Comentario: 'Movimiento ficticio' },
-    { IdHistoPago: 900, IdUsrA: 88, IdFormA: 610, TipoHistorial: 'LIQUIDACION', Monto: 20,
-      fecha: '2026-12-03 14:31:00', AdminCompleto: 'Admin de prueba', UsrCompleto: 'Otra persona' },
+    { source: 'P', movement_id: 901, affected_id: 77, reference_id: 611, reference_type: 'alojamiento',
+      kind: 'PAGO', operation: 'PAGO_ALOJ', amount: 60, event_date: '2026-12-03 14:58:00',
+      actor: 'Admin de prueba', affected: 'Ángela Pérez', note: '<img src=x onerror=alert(1)>', transfer: 'TX-44' },
+    { source: 'M', movement_id: 900, reference_id: 610, reference_type: 'alojamiento',
+      kind: 'AJUSTE', operation: 'CAMBIO_PRECIO', concept: 'Total del alojamiento', previous_amount: '80', new_amount: '120',
+      actor_id: 81, event_date: '2026-12-03 14:42:00', detail: '[{"field":"Diferencia de tramo","before":60,"after":100}]' },
 ];
 const shell = {
     '/dist/js/auth.js': `export const Auth = {checkAccess: roles=>roles.includes(2),
@@ -26,6 +28,7 @@ const shell = {
         async request(endpoint, method='GET', payload=null, options={}) {
             const url = new URL(this.urlBase+endpoint,location.origin);
             if (location.search.includes('fixtureUserError=1')) url.searchParams.set('fixtureUserError','1');
+            if (location.search.includes('fixtureHistoryMany=1')) url.searchParams.set('many','1');
             const response = await fetch(url,{method,...options,...(payload?{body:JSON.stringify(payload)}:{})});
             return response.json();
         }};`,
@@ -62,12 +65,21 @@ const server = http.createServer((req, res) => {
             data = { perfil: { IdUsrA: 77, NombreCompleto: 'Ángela Pérez', SaldoDinero: 50 },
                 protocolos: [], insumosGenerales: [{ id: 611, total_item: 100, pagado: 60, debe: 40 }],
                 totales: { globalDeuda: 40, totalPagado: 60 } };
+        } else if (route === '/billing/audit-history-csv') {
+            res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8' });
+            return res.end('Movimiento;Fecha;Tipo\nP-901;2026-12-03;Pago\n');
         } else if (route === '/billing/audit-history') {
-            const user = Number(u.searchParams.get('user_id'));
+            assert.equal(u.searchParams.get('movements'), '1');
             const term = u.searchParams.get('search');
-            const rows = movements.filter(row => (!user || row.IdUsrA === user)
-                && (!term || String(row.IdHistoPago) === term));
-            return json(res, { status: 'success', data: rows, pagination: { page: 1, total: rows.length } });
+            const type = u.searchParams.get('type');
+            const history = u.searchParams.has('many')
+                ? [...movements, ...Array.from({ length: 15 }, (_, i) => ({ ...movements[0], movement_id: 899 - i }))]
+                : movements;
+            const rows = history.filter(row => (!type || row.kind === type)
+                && (!term || '#' + row.movement_id === term || row.source + '-' + row.movement_id === term));
+            const page = Number(u.searchParams.get('page') || 1);
+            return json(res, { status: 'success', data: rows.slice((page - 1) * 15, page * 15),
+                pagination: { page, pages: Math.ceil(rows.length / 15), total: rows.length } });
         }
         return json(res, { status: 'success', data });
     }
@@ -159,14 +171,51 @@ try {
     assert.equal(localResp.status(), 200);
     await nav.locator('a[aria-current="page"][href="' + physical('depto') + '"]').waitFor();
 
-    await open('/admin/historialcontable?fixtureMenuError=1');
+    const listsBeforeHistory = calls.filter(x => x.route === '/users/list-investigators').length;
+    await open('/admin/historialcontable?fixtureMenuError=1&idUsr=77');
     const grid = page.locator('#table-body-historial');
-    await grid.getByText('#901').waitFor();
-    assert.equal(await page.locator('#lista-invest-historial a').getAttribute('href'), pretty('investigador') + '?idUsr=77');
+    await grid.getByText('P-901 · Alojamiento #611').waitFor();
+    assert.equal(await grid.locator('tr').count(), 2);
+    assert.equal(await page.locator('#lista-invest-historial, #hist-person-summary').count(), 0);
+    assert.equal(calls.filter(x => x.route === '/users/list-investigators').length, listsBeforeHistory);
+    assert.equal(calls.filter(x => x.route === '/billing/audit-history').at(-1).params.get('user_id'), null);
+    assert.equal(await grid.getByText('Ángela Pérez').count(), 0);
+    await grid.getByRole('button', { name: 'Ver detalle P-901' }).click();
+    const detail = page.getByRole('dialog');
+    await detail.getByText('Ángela Pérez').waitFor();
+    await detail.getByText('TX-44').waitFor();
+    await detail.getByText('<img src=x onerror=alert(1)>', { exact: true }).waitFor();
+    assert.equal(await detail.locator('img').count(), 0);
+    await detail.getByRole('button', { name: 'Cerrar' }).click();
+    await page.locator('#filter-type').selectOption('AJUSTE');
+    await page.waitForFunction(() => document.querySelectorAll('#table-body-historial tr').length === 1);
+    await grid.getByRole('button', { name: 'Ver detalle M-900' }).click();
+    for (const label of ['Importe anterior', 'Importe nuevo', 'Usuario #81', 'Diferencia de tramo']) {
+        await detail.getByText(label, { exact: true }).waitFor();
+    }
+    await detail.getByRole('button', { name: 'Cerrar' }).click();
+    await page.locator('#btn-clear-search').click();
     await page.locator('#search-input').fill('#901');
     await page.locator('#btn-search').click();
-    await page.waitForFunction(() => document.querySelectorAll('#table-body-historial tr').length === 1);
-    assert.equal(calls.filter(x => x.route === '/billing/audit-history').at(-1).params.get('search'), '901');
+    await grid.getByText('P-901 · Alojamiento #611').waitFor();
+    assert.equal(calls.filter(x => x.route === '/billing/audit-history').at(-1).params.get('search'), '#901');
+    const downloadPromise = page.waitForEvent('download');
+    await page.locator('#btn-excel').click();
+    const download = await downloadPromise;
+    assert.equal(download.suggestedFilename(), 'GROBO_Historial_Contable.csv');
+    const csv = calls.findLast(x => x.route === '/billing/audit-history-csv');
+    assert.equal(csv.params.get('movements'), '1');
+    assert.equal(csv.params.get('search'), '#901');
+    assert.equal(csv.params.get('page'), null);
+    await page.setViewportSize({ width: 390, height: 840 });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+    await open('/admin/historialcontable?fixtureHistoryMany=1');
+    await grid.getByText('P-901 · Alojamiento #611').waitFor();
+    assert.equal(await grid.locator('tr').count(), 15);
+    await page.locator('#movement-next').click();
+    await grid.getByText('P-885 · Alojamiento #611').waitFor();
+    assert.equal(await grid.locator('tr').count(), 2);
+    assert.equal(calls.filter(x => x.route === '/billing/audit-history').at(-1).params.get('page'), '2');
     assert.deepEqual(errors, []);
     assert.ok(calls.every(x => x.method === 'GET' || x.route === '/billing/investigador-report'));
     console.log('OK: seis pestañas, regreso al centro, buscador, prefijo local e historial con filtro por movimiento.');

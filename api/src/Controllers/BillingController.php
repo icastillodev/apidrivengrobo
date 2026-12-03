@@ -3,6 +3,7 @@ namespace App\Controllers;
 
 use App\Models\Billing\BillingModel;
 use App\Models\Billing\BillingAuditReader;
+use App\Models\Billing\AccountingMovementReader;
 use App\Services\Billing\AlojamientoPaymentService;
 use App\Utils\Auditoria;
 use App\Utils\BackblazeB2;
@@ -1131,12 +1132,14 @@ class BillingController {
         }
         try {
             $sesion = Auditoria::getDatosSesion();
+            $this->assertBillingWritable($sesion);
             $ok = $this->model->updateLegacyAlojamientoModal(
                 (int)$f['historia'],
                 (int)$sesion['instId'],
                 $f['dias'],
                 $f['total'],
-                $f['pago']
+                $f['pago'],
+                (int) $sesion['userId']
             );
             if (!$ok) {
                 return $this->jsonResponse('error', 'No se pudo actualizar el registro.');
@@ -1630,8 +1633,11 @@ class BillingController {
                 http_response_code(403);
                 $this->jsonResponse('error', 'Sin permisos para exportar el historial.');
             }
-            $reader = new BillingAuditReader($this->db);
+            $movements = ($_GET['movements'] ?? '') === '1';
+            $reader = $movements ? new AccountingMovementReader($this->db) : new BillingAuditReader($this->db);
             $cursor = $reader->cursor((int)($session['instId'] ?? 0), $this->auditHistoryFilters());
+        } catch (\App\Utils\AuthenticationException $e) {
+            \App\Utils\ApiExceptionHandler::respond($e);
         } catch (\InvalidArgumentException $e) {
             http_response_code(400);
             $this->jsonResponse('error', $e->getMessage());
@@ -1647,13 +1653,32 @@ class BillingController {
         header('Content-Disposition: attachment; filename="GROBO_Historial_' . date('Y-m-d') . '.csv"');
         $out = fopen('php://output', 'wb');
         fwrite($out, "\xEF\xBB\xBF");
-        fputcsv($out, ['ID','Fecha','Administrador','Investigador','Tipo','Referencia','Transferencia','Comentario','Monto'], ';');
+        if ($movements) {
+            fputcsv($out, ['Movimiento', 'Fecha y hora', 'Tipo', 'Operación', 'Concepto', 'Referencia', 'Monto', 'Anterior', 'Nuevo',
+                'Realizado por', 'Cuenta afectada', 'Transferencia', 'Comentario', 'Comprobante', 'Detalle'], ';');
+        } else {
+            fputcsv($out, ['ID','Fecha','Administrador','Investigador','Tipo','Referencia','Transferencia','Comentario','Monto'], ';');
+        }
         while (($row = $cursor->fetch(\PDO::FETCH_ASSOC)) !== false) {
             // Evitar fórmulas arbitrarias al abrir nombres o comentarios en Excel.
             $safe = static function ($text) {
                 $v = str_replace(["\r","\n","\t"], ' ', (string)($text ?? ''));
                 return preg_match('/^\s*[=+@-]/u', $v) ? "'" . $v : $v;
             };
+            if ($movements) {
+                fputcsv($out, [
+                    $safe($row['source'] . '-' . $row['movement_id']), $safe($row['event_date']),
+                    $safe($row['kind']), $safe($row['operation']), $safe($row['concept']),
+                    $safe($row['reference_id'] ? $row['reference_type'] . ' #' . $row['reference_id'] : null),
+                    is_numeric($row['amount']) ? (float) $row['amount'] : '',
+                    is_numeric($row['previous_amount']) ? (float) $row['previous_amount'] : '',
+                    is_numeric($row['new_amount']) ? (float) $row['new_amount'] : '',
+                    $safe($row['actor'] ?: ($row['actor_id'] ? '#' . $row['actor_id'] : 'No registrado')),
+                    $safe($row['affected'] ?: ($row['affected_id'] ? '#' . $row['affected_id'] : null)),
+                    $safe($row['transfer']), $safe($row['note']), $safe($row['receipt']), $safe($row['detail']),
+                ], ';');
+                continue;
+            }
             fputcsv($out, [
                 (int)($row['IdHistoPago'] ?? 0),
                 $safe($row['fecha'] ?? ''),
@@ -1678,6 +1703,16 @@ class BillingController {
             if (!in_array((int)($sesion['role'] ?? 0), [1, 2, 4, 5, 6, 7], true)) {
                 http_response_code(403);
                 $this->jsonResponse('error', 'Sin permisos para el historial contable.');
+            }
+            if (($_GET['movements'] ?? '') === '1') {
+                $reader = new AccountingMovementReader($this->db);
+                $page = $reader->page((int) $sesion['instId'], $this->auditHistoryFilters(),
+                    (int) ($_GET['page'] ?? 1), (int) ($_GET['per_page'] ?? 15));
+                header('Cache-Control: private, no-store, max-age=0');
+                $rows = $page['rows'];
+                unset($page['rows']);
+                echo json_encode(['status' => 'success', 'data' => $rows, 'pagination' => $page], JSON_INVALID_UTF8_SUBSTITUTE);
+                exit;
             }
             // Solicitud paginada moderna; se conserva la respuesta legacy de
             // lista completa para integraciones antiguas hasta migrarlas.

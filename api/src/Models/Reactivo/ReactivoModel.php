@@ -1,5 +1,7 @@
 <?php
 namespace App\Models\Reactivo;
+
+use App\Utils\AccountingAudit;
 use PDO;
 use App\Utils\Auditoria; 
 use App\Models\FormDerivacion\FormDerivacionModel;
@@ -609,6 +611,9 @@ class ReactivoModel {
 
         $this->db->beginTransaction();
         try {
+            $auditInst = $instIdRequest ?: (int) AccountingAudit::value($this->db, 'SELECT IdInstitucion FROM formularioe WHERE idformA = ?', [$id]);
+            $auditEnabled = $auditInst > 0 && (!$esDerivadoEnDestino || $this->hasTable('facturacion_formulario_derivado'));
+            $auditBefore = $auditEnabled ? AccountingAudit::form($this->db, $auditInst, (int) $id, 'reactivos', $esDerivadoEnDestino, true) : null;
             if ($esDerivadoEnDestino
                 && $this->hasTable('formulario_derivacion')
                 && $this->hasColumn('formulario_derivacion', 'depto_destino')
@@ -719,6 +724,9 @@ class ReactivoModel {
 
             Auditoria::log($this->db, 'UPDATE_FULL', 'formularioe', "Modificación Admin en Pedido Reactivo #$id");
             
+            if ($auditEnabled) {
+                AccountingAudit::formChange($this->db, $auditInst, (int) $id, 'reactivos', $esDerivadoEnDestino, $auditBefore);
+            }
             $this->db->commit();
             return true;
         } catch (\Exception $e) { $this->db->rollBack(); throw $e; }
@@ -903,6 +911,11 @@ class ReactivoModel {
 
             Auditoria::log($this->db, 'INSERT', 'formularioe', "Solicitó Reactivo Biológico #$idForm (" . $insumo['NombreInsumo'] . ")");
             
+            $auditValue = AccountingAudit::value($this->db, 'SELECT precioformulario FROM precioformulario WHERE idformA = ?', [$idForm]);
+            if ((float) $auditValue != 0.0) {
+                AccountingAudit::change($this->db, (int) $data['instId'], AccountingAudit::actor(), 'IMPORTE_PEDIDO', 'pedido',
+                    (int) $idForm, 'Importe registrado en el nuevo pedido de reactivos', null, $auditValue, (int) $data['userId']);
+            }
             $this->db->commit();
             return ['id' => $idForm, 'insumoName' => $insumo['NombreInsumo']];
         } catch (\Exception $e) { $this->db->rollBack(); throw $e; }

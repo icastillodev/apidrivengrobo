@@ -3,6 +3,7 @@ namespace App\Models\Billing;
 
 use PDO;
 use App\Utils\Auditoria;
+use App\Utils\AccountingAudit;
 use App\Utils\AlojamientoCobro;
 
 class BillingModel {
@@ -635,59 +636,63 @@ class BillingModel {
     // ========================================================
 
 public function updateBalance($idUsr, $inst, $monto, $adminId, ?string $transferId = null, ?string $comment = null, ?string $comprobanteKey = null, ?string $comprobanteNombre = null) {
-        $check = $this->db->prepare("SELECT IdDinero FROM dinero WHERE IdUsrA = ? AND IdInstitucion = ?");
-        $check->execute([$idUsr, $inst]);
-        $exists = $check->fetch();
+        return AccountingAudit::transaction($this->db, function () use (
+            $idUsr, $inst, $monto, $adminId, $transferId, $comment, $comprobanteKey, $comprobanteNombre
+        ) {
+            $check = $this->db->prepare("SELECT IdDinero FROM dinero WHERE IdUsrA = ? AND IdInstitucion = ?");
+            $check->execute([$idUsr, $inst]);
+            $exists = $check->fetch();
 
-        if ($exists) {
-            $sql = "UPDATE dinero SET SaldoDinero = SaldoDinero + ? WHERE IdUsrA = ? AND IdInstitucion = ?";
-            $res = $this->db->prepare($sql)->execute([$monto, $idUsr, $inst]);
-        } else {
-            $sql = "INSERT INTO dinero (IdUsrA, IdInstitucion, SaldoDinero) VALUES (?, ?, ?)";
-            $res = $this->db->prepare($sql)->execute([$idUsr, $inst, $monto]);
-        }
+            if ($exists) {
+                $sql = "UPDATE dinero SET SaldoDinero = SaldoDinero + ? WHERE IdUsrA = ? AND IdInstitucion = ?";
+                $res = $this->db->prepare($sql)->execute([$monto, $idUsr, $inst]);
+            } else {
+                $sql = "INSERT INTO dinero (IdUsrA, IdInstitucion, SaldoDinero) VALUES (?, ?, ?)";
+                $res = $this->db->prepare($sql)->execute([$idUsr, $inst, $monto]);
+            }
 
-        Auditoria::log($this->db, 'FINANCIERO', 'dinero', "Ajuste de Saldo: $$monto al usuario ID: $idUsr");
+            Auditoria::log($this->db, 'FINANCIERO', 'dinero', "Ajuste de Saldo: $$monto al usuario ID: $idUsr");
         
-        $transferId = $transferId !== null ? trim($transferId) : null;
-        $comment = $comment !== null ? trim($comment) : null;
-        if ($transferId === '') $transferId = null;
-        if ($comment === '') $comment = null;
-        $comprobanteKey = $comprobanteKey !== null ? trim($comprobanteKey) : null;
-        $comprobanteNombre = $comprobanteNombre !== null ? trim($comprobanteNombre) : null;
-        if ($comprobanteKey === '') $comprobanteKey = null;
-        if ($comprobanteNombre === '') $comprobanteNombre = null;
+            $transferId = $transferId !== null ? trim($transferId) : null;
+            $comment = $comment !== null ? trim($comment) : null;
+            if ($transferId === '') $transferId = null;
+            if ($comment === '') $comment = null;
+            $comprobanteKey = $comprobanteKey !== null ? trim($comprobanteKey) : null;
+            $comprobanteNombre = $comprobanteNombre !== null ? trim($comprobanteNombre) : null;
+            if ($comprobanteKey === '') $comprobanteKey = null;
+            if ($comprobanteNombre === '') $comprobanteNombre = null;
 
-        $hasTransfer = $this->hasColumn('historialpago', 'IdentificadorTransferencia');
-        $hasComment = $this->hasColumn('historialpago', 'Comentario');
-        $hasPdfKey = $this->hasColumn('historialpago', 'ComprobantePdfB2Key');
-        $hasPdfName = $this->hasColumn('historialpago', 'ComprobantePdfNombre');
-        $cols = "IdUsrAAdmin, Monto, IdUsrA, IdFormA, fecha, TipoHistorial, IdInstitucion";
-        $vals = "?, ?, ?, 0, NOW(), 'CARGA_SALDO', ?";
-        $params = [$adminId, $monto, $idUsr, $inst];
-        if ($hasTransfer) {
-            $cols .= ", IdentificadorTransferencia";
-            $vals .= ", ?";
-            $params[] = $transferId;
-        }
-        if ($hasComment) {
-            $cols .= ", Comentario";
-            $vals .= ", ?";
-            $params[] = $comment;
-        }
-        if ($hasPdfKey) {
-            $cols .= ", ComprobantePdfB2Key";
-            $vals .= ", ?";
-            $params[] = $comprobanteKey;
-        }
-        if ($hasPdfName) {
-            $cols .= ", ComprobantePdfNombre";
-            $vals .= ", ?";
-            $params[] = $comprobanteNombre;
-        }
-        $this->db->prepare("INSERT INTO historialpago ($cols) VALUES ($vals)")->execute($params);
+            $hasTransfer = $this->hasColumn('historialpago', 'IdentificadorTransferencia');
+            $hasComment = $this->hasColumn('historialpago', 'Comentario');
+            $hasPdfKey = $this->hasColumn('historialpago', 'ComprobantePdfB2Key');
+            $hasPdfName = $this->hasColumn('historialpago', 'ComprobantePdfNombre');
+            $cols = "IdUsrAAdmin, Monto, IdUsrA, IdFormA, fecha, TipoHistorial, IdInstitucion";
+            $vals = "?, ?, ?, 0, NOW(), 'CARGA_SALDO', ?";
+            $params = [$adminId, $monto, $idUsr, $inst];
+            if ($hasTransfer) {
+                $cols .= ", IdentificadorTransferencia";
+                $vals .= ", ?";
+                $params[] = $transferId;
+            }
+            if ($hasComment) {
+                $cols .= ", Comentario";
+                $vals .= ", ?";
+                $params[] = $comment;
+            }
+            if ($hasPdfKey) {
+                $cols .= ", ComprobantePdfB2Key";
+                $vals .= ", ?";
+                $params[] = $comprobanteKey;
+            }
+            if ($hasPdfName) {
+                $cols .= ", ComprobantePdfNombre";
+                $vals .= ", ?";
+                $params[] = $comprobanteNombre;
+            }
+            $this->db->prepare("INSERT INTO historialpago ($cols) VALUES ($vals)")->execute($params);
 
-        return $res;
+            return $res;
+        });
     }
 
     /** Adjunta/reemplaza comprobante PDF en una línea de historial de la institución. */
@@ -2314,6 +2319,10 @@ public function updateBalance($idUsr, $inst, $monto, $adminId, ?string $transfer
 
         $this->db->beginTransaction();
         try {
+            $unitSql = 'SELECT PrecioMomentoInsumo AS price FROM forminsumo WHERE IdForminsumo = ?';
+            $beforeUnit = AccountingAudit::snapshot($this->db, $unitSql, [$idForminsumo], true);
+            $totalSql = 'SELECT preciototal AS total FROM precioinsumosformulario WHERE idPrecioinsumosformulario = ?';
+            $beforeTotal = AccountingAudit::snapshot($this->db, $totalSql, [(int) $row['idPrecioinsumosformulario']], true);
             $upd = $this->db->prepare('UPDATE forminsumo SET PrecioMomentoInsumo = ? WHERE IdForminsumo = ?');
             $upd->execute([$precioUnitario, $idForminsumo]);
 
@@ -2332,6 +2341,11 @@ public function updateBalance($idUsr, $inst, $monto, $adminId, ?string $transfer
             $this->db->prepare('UPDATE precioinsumosformulario SET preciototal = ? WHERE idPrecioinsumosformulario = ?')
                 ->execute([$nuevoTotal, $idPif]);
 
+            $afterUnit = AccountingAudit::snapshot($this->db, $unitSql, [$idForminsumo]);
+            AccountingAudit::change($this->db, $instId, $adminId, 'CAMBIO_PRECIO', 'pedido', $idformA,
+                'Precio de insumo · línea #' . $idForminsumo, $beforeTotal['total'] ?? null,
+                AccountingAudit::value($this->db, $totalSql, [$idPif]), null,
+                AccountingAudit::differences($beforeUnit ?? [], $afterUnit ?? [], ['price' => 'Precio unitario']));
             Auditoria::log($this->db, 'UPDATE', 'forminsumo', "Precio unitario línea IdForminsumo={$idForminsumo} form #{$idformA} → {$precioUnitario}; preciototal pif #{$idPif}={$nuevoTotal}");
             $this->db->commit();
         } catch (\Exception $e) {
@@ -3743,13 +3757,27 @@ public function updateBalance($idUsr, $inst, $monto, $adminId, ?string $transfer
     /**
      * Modal legacy: replica los valores en todos los tramos de la historia (mismo criterio que lectura por SUM).
      */
-    public function updateLegacyAlojamientoModal($historia, $instId, $dias, $cuenta, $pago) {
-        $sql = "UPDATE alojamiento a
-                INNER JOIN protocoloexpe p ON a.idprotA = p.idprotA
-                SET a.totaldiasdefinidos = ?, a.cuentaapagar = ?, a.totalpago = ?
-                WHERE a.historia = ? AND p.IdInstitucion = ?";
-        $stmt = $this->db->prepare($sql);
-        return $stmt->execute([(int)$dias, (float)$cuenta, (float)$pago, (int)$historia, (int)$instId]);
+    public function updateLegacyAlojamientoModal($historia, $instId, $dias, $cuenta, $pago, ?int $adminId = null) {
+        return AccountingAudit::transaction($this->db, function () use ($historia, $instId, $dias, $cuenta, $pago, $adminId) {
+            $key = [(int) $historia, (int) $instId];
+            $tracking = 'SELECT SUM(cuentaapagar) AS total, MAX(totalpago) AS paid, COUNT(*) AS segments
+                         FROM alojamiento WHERE historia = ? AND IdInstitucion = ?';
+            // Lock the same segments that the UPDATE will touch.
+            AccountingAudit::snapshot($this->db,
+                'SELECT IdAlojamiento FROM alojamiento WHERE historia = ? AND IdInstitucion = ?', $key, true);
+            $before = AccountingAudit::snapshot($this->db, $tracking, $key);
+            if (!(int) ($before['segments'] ?? 0)) {
+                return false;
+            }
+            $sql = 'UPDATE alojamiento SET totaldiasdefinidos = ?, cuentaapagar = ?, totalpago = ?
+                    WHERE historia = ? AND IdInstitucion = ?';
+            $result = $this->db->prepare($sql)->execute([(int) $dias, (float) $cuenta, (float) $pago, ...$key]);
+            $after = AccountingAudit::snapshot($this->db, $tracking, $key);
+            AccountingAudit::change($this->db, (int) $instId, $adminId, 'AJUSTE_CUENTA', 'alojamiento',
+                (int) $historia, 'Edición manual de la cuenta del alojamiento', $before['total'], $after['total'], null,
+                AccountingAudit::differences($before, $after, ['paid' => 'Importe registrado como pagado']));
+            return $result;
+        });
     }
 
     /**
@@ -3817,7 +3845,10 @@ public function updateBalance($idUsr, $inst, $monto, $adminId, ?string $transfer
             foreach ($rows as $i => $r) {
                 $upd->execute([max(0.0, (float) $alloc[$i]), (int) $r['IdAlojamiento'], $instId]);
             }
-            Auditoria::log($this->db, 'UPDATE', 'alojamiento', "Fijar total cuenta historia={$historia} inst={$instId} → {$nuevoTotal} (admin {$adminId})");
+            $savedTotal = AccountingAudit::value($this->db,
+                'SELECT SUM(cuentaapagar) FROM alojamiento WHERE historia = ? AND IdInstitucion = ?', [$historia, $instId]);
+            AccountingAudit::change($this->db, $instId, $adminId, 'CAMBIO_PRECIO', 'alojamiento',
+                $historia, 'Total del alojamiento', array_sum(array_column($rows, 'cuentaapagar')), $savedTotal);
             $this->db->commit();
         } catch (\Exception $e) {
             if ($this->db->inTransaction()) {
@@ -3864,16 +3895,13 @@ public function updateBalance($idUsr, $inst, $monto, $adminId, ?string $transfer
             throw new \RuntimeException('billing_fijar_derivada');
         }
 
-        $stmtPf = $this->db->prepare('SELECT COALESCE(totalpago, 0) AS totalpago FROM precioformulario WHERE idformA = ?');
-        $stmtPf->execute([$idformA]);
-        $pfRow = $stmtPf->fetch(PDO::FETCH_ASSOC);
-        $totalpago = $pfRow ? round((float) ($pfRow['totalpago'] ?? 0), 2) : 0.0;
-        if ($nuevoTotal + 1e-6 < $totalpago) {
-            throw new \RuntimeException('billing_fijar_menor_pagado');
-        }
-
         $this->db->beginTransaction();
         try {
+            $priceSql = 'SELECT totalpago, precioformulario AS price FROM precioformulario WHERE idformA = ?';
+            $pfRow = AccountingAudit::snapshot($this->db, $priceSql, [$idformA], true);
+            if ($nuevoTotal + 1e-6 < (float) ($pfRow['totalpago'] ?? 0)) {
+                throw new \RuntimeException('billing_fijar_menor_pagado');
+            }
             if (!$pfRow) {
                 $ins = $this->db->prepare(
                     'INSERT INTO precioformulario (idformA, precioanimalmomento, precioformulario, totalpago, fechaIniForm) VALUES (?, 0, ?, 0, CURDATE())'
@@ -3882,7 +3910,9 @@ public function updateBalance($idUsr, $inst, $monto, $adminId, ?string $transfer
             } else {
                 $this->db->prepare('UPDATE precioformulario SET precioformulario = ? WHERE idformA = ?')->execute([$nuevoTotal, $idformA]);
             }
-            Auditoria::log($this->db, 'UPDATE', 'precioformulario', "Fijar total formulario #{$idformA} → {$nuevoTotal} (admin {$adminId})");
+            $updated = AccountingAudit::snapshot($this->db, $priceSql, [$idformA]);
+            AccountingAudit::change($this->db, $instId, $adminId, 'CAMBIO_PRECIO', 'pedido', $idformA,
+                'Total del pedido', $pfRow['price'] ?? null, $updated['price'] ?? null);
             $this->db->commit();
         } catch (\Exception $e) {
             if ($this->db->inTransaction()) {
@@ -3952,8 +3982,9 @@ public function updateBalance($idUsr, $inst, $monto, $adminId, ?string $transfer
                 throw new \RuntimeException('billing_fijar_menor_pagado');
             }
             $idPif = (int) $hdr['idPrecioinsumosformulario'];
-            $this->db->prepare('UPDATE precioinsumosformulario SET preciototal = ? WHERE idPrecioinsumosformulario = ?')->execute([$nuevoTotal, $idPif]);
-            Auditoria::log($this->db, 'UPDATE', 'precioinsumosformulario', "Fijar total insumo form #{$idformA} (sin líneas) → {$nuevoTotal} (admin {$adminId})");
+            AccountingAudit::transaction($this->db, function () use ($idPif, $idformA, $instId, $adminId, $nuevoTotal) {
+                $this->updateInsumoTotalWithAudit($idPif, $idformA, $instId, $adminId, $nuevoTotal);
+            });
 
             return;
         }
@@ -4013,8 +4044,7 @@ public function updateBalance($idUsr, $inst, $monto, $adminId, ?string $transfer
             foreach ($lines as $i => $ln) {
                 $upd->execute([(float) $newPu[$i], (int) $ln['IdForminsumo']]);
             }
-            $this->db->prepare('UPDATE precioinsumosformulario SET preciototal = ? WHERE idPrecioinsumosformulario = ?')->execute([$nuevoTotal, $idPif]);
-            Auditoria::log($this->db, 'UPDATE', 'precioinsumosformulario', "Fijar total insumo form #{$idformA} → {$nuevoTotal} (admin {$adminId})");
+            $this->updateInsumoTotalWithAudit($idPif, $idformA, $instId, $adminId, $nuevoTotal);
             $this->db->commit();
         } catch (\Exception $e) {
             if ($this->db->inTransaction()) {
@@ -4022,6 +4052,19 @@ public function updateBalance($idUsr, $inst, $monto, $adminId, ?string $transfer
             }
             throw $e;
         }
+    }
+
+    private function updateInsumoTotalWithAudit(int $idPif, int $form, int $inst, int $actor, float $total): void
+    {
+        $sql = 'SELECT preciototal, totalpago FROM precioinsumosformulario WHERE idPrecioinsumosformulario = ?';
+        $before = AccountingAudit::snapshot($this->db, $sql, [$idPif], true);
+        if ($total + 1e-6 < (float) ($before['totalpago'] ?? 0)) {
+            throw new \RuntimeException('billing_fijar_menor_pagado');
+        }
+        $this->db->prepare('UPDATE precioinsumosformulario SET preciototal = ? WHERE idPrecioinsumosformulario = ?')
+            ->execute([$total, $idPif]);
+        AccountingAudit::change($this->db, $inst, $actor, 'CAMBIO_PRECIO', 'pedido', $form,
+            'Total del pedido de insumos', $before['preciototal'] ?? null, AccountingAudit::value($this->db, $sql, [$idPif]));
     }
 
     private function tableExists($tableName) {

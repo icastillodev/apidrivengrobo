@@ -1,6 +1,8 @@
 <?php
 namespace App\Models\InsumoFormulario;
 
+use App\Utils\AccountingAudit;
+
 use PDO;
 use Exception;
 
@@ -143,6 +145,12 @@ class InsumoFormularioModel {
 
             \App\Utils\Auditoria::log($this->db, 'INSERT', 'formularioe', "Nuevo Pedido de Insumos Generales #$idForm");
             
+            $auditValue = AccountingAudit::value($this->db,
+                'SELECT SUM(cantidad * PrecioMomentoInsumo) FROM forminsumo WHERE idPrecioinsumosformulario = ?', [$idPrecioForm]);
+            if ((float) $auditValue != 0.0) {
+                AccountingAudit::change($this->db, (int) $data['instId'], AccountingAudit::actor(), 'IMPORTE_PEDIDO', 'pedido',
+                    (int) $idForm, 'Importe registrado en el nuevo pedido de insumos', null, $auditValue, (int) $data['userId']);
+            }
             $this->db->commit();
             return [
                 'id' => $idForm,

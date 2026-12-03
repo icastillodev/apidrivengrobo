@@ -1,528 +1,268 @@
 import { API } from '../../api.js';
-import { showLoader, hideLoader } from '../../components/LoaderComponent.js';
-import { debounce } from '../../utils/debounce.js';
-import { billingPageHref, fetchBillingPersonSummary } from './facturacion/billingPersonHub.js?v=20261203-rutas';
-import { formatBillingMoney } from './facturacion/billingLocale.js';
+import { formatBillingMoney, getBillingLocale } from './facturacion/billingLocale.js';
 
-export const HistorialState = {
-    dataFull: [],
-    dataFiltered: [],
-    currentPage: 1,
-    itemsPerPage: 15,
-    maxVisiblePages: 6, // El máximo de botones de paginación solicitados
-    /** Filtro por investigador afectado (`historialpago.IdUsrA`); null = todos */
-    filterIdUsr: null,
-    personSummary: null,
-    /** Nuevo modo: página y filtros en servidor para no transferir todo el historial. */
-    serverMode: true,
-    serverTotal: 0,
-    querySerial: 0,
-    requestAbort: null,
+const copy = {
+    es: {
+        title: 'Historial contable', subtitle: 'Movimientos de la institución, del más reciente al más antiguo.',
+        export: 'Exportar CSV', type: 'Tipo de movimiento', all: 'Todos', searchLabel: 'Buscar movimientos',
+        searchPlaceholder: 'N.º de movimiento, referencia o detalle', search: 'Buscar', clear: 'Limpiar',
+        date: 'Fecha y hora', movement: 'Movimiento', amount: 'Importe', actor: 'Realizado por', detail: 'Detalle',
+        back: 'Anterior', next: 'Siguiente', close: 'Cerrar', see: 'Ver detalle',
+        loading: 'Cargando movimientos…', empty: 'No hay movimientos para esta búsqueda.',
+        loadError: 'No se pudo cargar el historial contable. Probá de nuevo.',
+        exportError: 'No se pudo exportar el historial contable.',
+        INGRESO: 'Ingreso de saldo', RETIRO: 'Retiro de saldo', PAGO: 'Pago', DEVOLUCION: 'Devolución',
+        AJUSTE: 'Ajuste de importe', TARIFA: 'Cambio de tarifario', OTRO: 'Otro movimiento',
+        reference: 'Referencia', affected: 'Cuenta afectada', transfer: 'Transferencia', note: 'Comentario',
+        receipt: 'Comprobante', previous: 'Importe anterior', current: 'Importe nuevo',
+        unknown: 'No registrado', historical: 'Registro anterior. No se guardó el importe previo.',
+        pedido: 'Pedido', alojamiento: 'Alojamiento', tramo: 'Tramo', derivado: 'Pedido derivado',
+        tarifario: 'Tarifario', institucion: 'Institución', user: 'Usuario', change: 'Cambio',
+        operation: 'Operación registrada', PAGO_ALOJ: 'Abono de alojamiento', LIQUIDACION_ALOJ: 'Liquidación de alojamiento',
+        LIQUIDACION: 'Liquidación de pedido', LIQUIDACION_INST_DERIV: 'Liquidación entre instituciones',
+    },
+    en: {
+        title: 'Accounting history', subtitle: 'Institution transactions, newest first.',
+        export: 'Export CSV', type: 'Transaction type', all: 'All', searchLabel: 'Search transactions',
+        searchPlaceholder: 'Transaction number, reference or detail', search: 'Search', clear: 'Clear',
+        date: 'Date and time', movement: 'Transaction', amount: 'Amount', actor: 'Performed by', detail: 'Details',
+        back: 'Previous', next: 'Next', close: 'Close', see: 'View details',
+        loading: 'Loading transactions…', empty: 'No transactions match your search.',
+        loadError: 'Could not load accounting history. Try again.', exportError: 'Could not export accounting history.',
+        INGRESO: 'Balance deposit', RETIRO: 'Balance withdrawal', PAGO: 'Payment', DEVOLUCION: 'Refund',
+        AJUSTE: 'Amount adjustment', TARIFA: 'Rate change', OTRO: 'Other transaction',
+        reference: 'Reference', affected: 'Affected account', transfer: 'Transfer', note: 'Note', receipt: 'Receipt',
+        previous: 'Previous amount', current: 'New amount', unknown: 'Not recorded',
+        historical: 'Earlier record. The previous amount was not saved.',
+        pedido: 'Order', alojamiento: 'Housing', tramo: 'Housing segment', derivado: 'Referred order',
+        tarifario: 'Rate schedule', institucion: 'Institution', user: 'User', change: 'Change',
+        operation: 'Recorded operation', PAGO_ALOJ: 'Housing payment', LIQUIDACION_ALOJ: 'Housing settlement',
+        LIQUIDACION: 'Order settlement', LIQUIDACION_INST_DERIV: 'Inter-institution settlement',
+    },
+    pt: {
+        title: 'Histórico contábil', subtitle: 'Movimentações da instituição, das mais recentes às mais antigas.',
+        export: 'Exportar CSV', type: 'Tipo de movimentação', all: 'Todas', searchLabel: 'Buscar movimentações',
+        searchPlaceholder: 'Número da movimentação, referência ou detalhe', search: 'Buscar', clear: 'Limpar',
+        date: 'Data e hora', movement: 'Movimentação', amount: 'Valor', actor: 'Realizado por', detail: 'Detalhes',
+        back: 'Anterior', next: 'Próxima', close: 'Fechar', see: 'Ver detalhes',
+        loading: 'Carregando movimentações…', empty: 'Nenhuma movimentação corresponde à busca.',
+        loadError: 'Não foi possível carregar o histórico contábil. Tente novamente.',
+        exportError: 'Não foi possível exportar o histórico contábil.',
+        INGRESO: 'Crédito de saldo', RETIRO: 'Retirada de saldo', PAGO: 'Pagamento', DEVOLUCION: 'Devolução',
+        AJUSTE: 'Ajuste de valor', TARIFA: 'Mudança de tarifa', OTRO: 'Outra movimentação',
+        reference: 'Referência', affected: 'Conta afetada', transfer: 'Transferência', note: 'Observação', receipt: 'Comprovante',
+        previous: 'Valor anterior', current: 'Novo valor', unknown: 'Não registrado',
+        historical: 'Registro anterior. O valor anterior não foi salvo.',
+        pedido: 'Pedido', alojamiento: 'Alojamento', tramo: 'Trecho de alojamento', derivado: 'Pedido encaminhado',
+        tarifario: 'Tabela de preços', institucion: 'Instituição', user: 'Usuário', change: 'Alteração',
+        operation: 'Operação registrada', PAGO_ALOJ: 'Pagamento de alojamento', LIQUIDACION_ALOJ: 'Liquidação de alojamento',
+        LIQUIDACION: 'Liquidação de pedido', LIQUIDACION_INST_DERIV: 'Liquidação entre instituições',
+    },
 };
 
-let investigadoresHistorialCache = [];
+const el = id => document.getElementById(id);
+const language = () => copy[document.documentElement.lang.slice(0, 2)] || copy.es;
+const text = key => language()[key] || copy.es[key] || key;
+const present = value => value != null && value !== '';
+const actorName = row => row.actor || (Number(row.actor_id) > 0 ? `${text('user')} #${row.actor_id}` : text('unknown'));
+const reference = row => row.reference_id ? `${text(row.reference_type)} #${row.reference_id}` : '';
+const identifier = row => `${row.source}-${row.movement_id}`;
+const valueDisplay = value => present(value) && Number.isFinite(Number(value))
+    ? formatBillingMoney(value, 2, 4)
+    : (present(value) ? String(value) : '—');
+const dateDisplay = value => {
+    // SQL timestamps represent the wall clock stored by GROBO. Avoid adding a browser offset.
+    const [date, clock] = String(value ?? '').split(/[ T]/);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return date || '—';
+    const d = new Date(date + 'T00:00:00Z');
+    const label = d.toLocaleDateString(getBillingLocale(), { timeZone: 'UTC' });
+    return clock && /^\d{2}:\d{2}/.test(clock) ? `${label} · ${clock.slice(0, 8)}` : label;
+};
 
-const debouncedRenderInvestigatorsPanel = debounce(() => renderInvestigatorsPanel(), 280);
+let page = 1;
+let pages = 1;
+let pending;
+let filters = { search: '', type: 'all' };
 
-function txHist() {
-    return window.txt?.admin_historialcontable || {};
-}
-
-function escapeHtml(s) {
-    if (s == null) return '';
-    return String(s)
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;');
-}
-
-function auditSearchText(column) {
-    const raw = document.getElementById('search-input')?.value?.trim() || '';
-    const reference = /^#\s*(\d+)$/.exec(raw);
-    return reference && (column === 'all' || column === 'Ref') ? reference[1] : raw;
-}
-
-function auditQueryParams(page=HistorialState.currentPage, includePaging=true) {
-    const p = new URLSearchParams();
-    if (includePaging) {
-        p.set('paged','1');
-        p.set('page',String(page));
-        p.set('per_page',String(HistorialState.itemsPerPage));
+function query(paging) {
+    const params = new URLSearchParams({ movements: '1' });
+    if (paging) {
+        params.set('page', String(page));
+        params.set('per_page', '15');
     }
-    const type=document.getElementById('filter-type')?.value||'all';
-    const column=document.getElementById('filter-column')?.value||'all';
-    const search=auditSearchText(column);
-    if(type!=='all')p.set('type',type);
-    if(column!=='all')p.set('column',column);
-    if(search)p.set('search',search);
-    if(HistorialState.filterIdUsr>0)p.set('user_id',String(HistorialState.filterIdUsr));
-    return p;
+    if (filters.type !== 'all') params.set('type', filters.type);
+    if (filters.search) params.set('search', filters.search);
+    return params;
 }
 
-async function exportHistorialCsv() {
-    if (HistorialState.serverMode) {
-        // Exportación por streaming desde el backend; CSV de todo el filtro,
-        // no solo de las 15 filas visibles. Nunca calcular pagos en cliente.
-        try {
-            const p=auditQueryParams(1,false);
-            const token=sessionStorage.getItem('token')||localStorage.getItem('token')||'';
-            const response=await fetch(API.urlBase+'/billing/audit-history-csv?'+p.toString(),{
-                headers:{Authorization:'Bearer '+token},cache:'no-store'
-            });
-            if(!response.ok)throw new Error('No se pudo exportar el historial.');
-            const blob=await response.blob();
-            const link=document.createElement('a');
-            const href=URL.createObjectURL(blob);
-            link.href=href;
-            link.download='GROBO_Historial_'+new Date().toISOString().slice(0,10)+'.csv';
-            link.click();
-            setTimeout(()=>URL.revokeObjectURL(href),5000);
-        }catch(error){
-            const msg=error?.message||'No se pudo descargar el historial.';
-            if(typeof Swal!=='undefined')Swal.fire({icon:'error',text:msg});
-            else alert(msg);
-        }
-        return;
-    }
-    const t = txHist();
-    const rows = HistorialState.dataFiltered;
-    if (!rows.length) {
-        if (typeof Swal !== 'undefined') {
-            Swal.fire(window.txt?.generales?.swal_atencion || 'Atención', t.excel_empty || 'No hay datos para exportar.', 'info');
-        }
-        return;
-    }
-    const sep = ';';
-    const esc = (v) => {
-        const s = String(v ?? '').replace(/"/g, '""');
-        return `"${s}"`;
+function node(tag, content, className = '') {
+    const item = document.createElement(tag);
+    if (present(content)) item.textContent = String(content);
+    if (className) item.className = className;
+    return item;
+}
+
+function paymentDescription(row) {
+    if (row.concept) return row.concept;
+    const label = language()[row.operation];
+    if (label) return label;
+    return reference(row) || text(row.kind);
+}
+
+function showDetail(row) {
+    const list = el('movement-detail-content');
+    list.replaceChildren();
+    const add = (label, value) => {
+        if (present(value)) list.append(node('dt', label, 'text-muted'), node('dd', value, 'mb-3'));
     };
-    const headers = [
-        t.col_id_mov || 'ID',
-        t.col_fecha || 'Fecha',
-        t.col_administrador || 'Admin',
-        t.col_investigador || 'Investigador',
-        t.col_tipo_operacion || 'Tipo',
-        t.col_ref_pedido || 'Ref',
-        t.col_transferencia || 'Transferencia',
-        t.col_comentario || 'Comentario',
-        t.col_monto || 'Monto',
-    ];
-    const lines = [headers.map(esc).join(sep)];
-    rows.forEach((row) => {
-        const refTexto =
-            row.IdFormA == 0 || !row.IdFormA ? '' : `#${row.IdFormA}`;
-        lines.push(
-            [
-                row.IdHistoPago,
-                formatDate(row.fecha),
-                row.AdminCompleto,
-                row.UsrCompleto,
-                row.TipoHistorial,
-                refTexto,
-                row.IdentificadorTransferencia,
-                row.Comentario,
-                row.Monto,
-            ]
-                .map(esc)
-                .join(sep)
-        );
-    });
-    const blob = new Blob(['\ufeff' + lines.join('\r\n')], {
-        type: 'text/csv;charset=utf-8;',
-    });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `${t.excel_filename || 'historial_contable'}_${new Date().toISOString().slice(0, 10)}.csv`;
-    a.click();
-    URL.revokeObjectURL(a.href);
+    el('movement-detail-title').textContent = `${paymentDescription(row)} · ${identifier(row)}`;
+    add(text('date'), dateDisplay(row.event_date));
+    add(text('type'), text(row.kind));
+    add(text('reference'), reference(row));
+    if (present(row.amount)) add(text('amount'), valueDisplay(row.amount));
+    if (present(row.previous_amount) || present(row.new_amount)) {
+        add(text('previous'), present(row.previous_amount) ? valueDisplay(row.previous_amount) : text('unknown'));
+        add(text('current'), present(row.new_amount) ? valueDisplay(row.new_amount) : text('unknown'));
+    }
+    add(text('actor'), actorName(row));
+    add(text('affected'), row.affected || (Number(row.affected_id) > 0 ? `${text('user')} #${row.affected_id}` : ''));
+    add(text('transfer'), row.transfer);
+    add(text('note'), row.note);
+    add(text('receipt'), row.receipt);
+    if (row.source === 'H') add(text('detail'), text('historical'));
+    if (row.kind === 'OTRO') add(text('operation'), row.operation);
+    let detail;
+    try {
+        detail = typeof row.detail === 'string' ? JSON.parse(row.detail) : row.detail;
+    } catch {
+        detail = null;
+    }
+    const detailValue = v => present(v) && !Number.isNaN(Number(v)) ? valueDisplay(v) : (v ?? '—');
+    for (const field of Array.isArray(detail) ? detail : []) {
+        if (field?.field) add(field.field, `${detailValue(field.before)} → ${detailValue(field.after)}`);
+    }
+    el('movement-detail').showModal();
+}
+
+function renderRows(rows) {
+    const body = el('table-body-historial');
+    body.replaceChildren();
+    for (const row of rows) {
+        const tr = node('tr');
+        const date = node('td', dateDisplay(row.event_date), 'small text-nowrap');
+        const move = node('td');
+        move.append(node('span', text(row.kind), 'badge rounded-pill text-bg-light border mb-1'));
+        const description = paymentDescription(row);
+        const referenceLabel = reference(row);
+        if (description !== text(row.kind) && description !== referenceLabel) {
+            move.append(node('div', description, 'fw-bold'));
+        }
+        move.append(node('div', [identifier(row), referenceLabel].filter(Boolean).join(' · '), 'small text-muted'));
+        const amount = node('td', '', 'text-end amount');
+        if (present(row.previous_amount)) {
+            amount.append(node('span', valueDisplay(row.previous_amount) + ' → ', 'text-muted small'));
+        }
+        const income = row.kind === 'INGRESO' && Number(row.amount) > 0;
+        amount.append(node('span', (income ? '+' : '') + valueDisplay(row.amount ?? row.new_amount),
+            'fw-bold' + (income ? ' text-success' : '')));
+        const actor = node('td', actorName(row), 'small');
+        const action = node('td', '', 'text-end');
+        const button = node('button', text('see'), 'btn btn-outline-secondary btn-sm text-nowrap');
+        button.type = 'button';
+        button.setAttribute('aria-label', `${text('see')} ${identifier(row)}`);
+        button.addEventListener('click', () => showDetail(row));
+        action.append(button);
+        tr.append(date, move, amount, actor, action);
+        body.append(tr);
+    }
+}
+
+function pagination(loading = false) {
+    el('movement-prev').disabled = loading || page <= 1;
+    el('movement-next').disabled = loading || page >= pages;
+    el('movement-page').textContent = `${page} / ${pages}`;
+    el('movement-pagination').classList.toggle('d-none', pages <= 1);
+}
+
+async function load() {
+    pending?.abort();
+    const request = new AbortController();
+    pending = request;
+    const info = el('table-info');
+    const error = el('historial-carga-error');
+    error.classList.add('d-none');
+    info.textContent = text('loading');
+    el('movement-table').setAttribute('aria-busy', 'true');
+    pagination(true);
+    try {
+        const data = await API.request('/billing/audit-history?' + query(true), 'GET', null, {
+            signal: request.signal, cache: 'no-store',
+        });
+        if (pending !== request) return;
+        if (data.status !== 'success' || !Array.isArray(data.data) || !data.pagination) throw new Error('history');
+        const total = Number(data.pagination.total) || 0;
+        pages = Math.max(1, Number(data.pagination.pages) || 1);
+        page = Math.max(1, Number(data.pagination.page) || 1);
+        renderRows(data.data);
+        info.textContent = total
+            ? `${(page - 1) * 15 + 1}–${(page - 1) * 15 + data.data.length} / ${total.toLocaleString(getBillingLocale())}`
+            : text('empty');
+    } catch (err) {
+        if (pending !== request || err.name === 'AbortError') return;
+        renderRows([]);
+        pages = page = 1;
+        info.textContent = '';
+        error.textContent = text('loadError');
+        error.classList.remove('d-none');
+    } finally {
+        if (pending === request) {
+            el('movement-table').setAttribute('aria-busy', 'false');
+            pagination();
+        }
+    }
+}
+
+async function exportCsv() {
+    const button = el('btn-excel');
+    button.disabled = true;
+    try {
+        const token = sessionStorage.getItem('token') || localStorage.getItem('token') || '';
+        const response = await fetch(API.urlBase + '/billing/audit-history-csv?' + query(false), {
+            headers: { Authorization: 'Bearer ' + token }, cache: 'no-store',
+        });
+        if (!response.ok || !response.headers.get('content-type')?.includes('text/csv')) throw new Error('csv');
+        const href = URL.createObjectURL(await response.blob());
+        const link = document.createElement('a');
+        link.href = href;
+        link.download = 'GROBO_Historial_Contable.csv';
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(href), 5000);
+    } catch {
+        const error = el('historial-carga-error');
+        error.textContent = text('exportError');
+        error.classList.remove('d-none');
+    } finally {
+        button.disabled = false;
+    }
 }
 
 export async function initHistorialContable() {
-    const params = new URLSearchParams(window.location.search);
-    const urlIdUsr = params.get('idUsr');
-    if (urlIdUsr) {
-        const n = parseInt(String(urlIdUsr), 10);
-        HistorialState.filterIdUsr = Number.isFinite(n) ? n : null;
-    }
-    setupListeners();
-    try {
-        showLoader();
-        await Promise.all([loadData(), loadInvestigatorsList()]);
-        if (HistorialState.filterIdUsr != null) {
-            await loadPersonSummaryForFilter();
-        }
-    } finally {
-        hideLoader();
-    }
-}
-
-async function loadData({preservePage=false}={}) {
-    if(!preservePage)HistorialState.currentPage=1;
-    const serial=++HistorialState.querySerial;
-    HistorialState.requestAbort?.abort();
-    const abort=new AbortController();
-    HistorialState.requestAbort=abort;
-    const errorBox=document.getElementById('historial-carga-error');
-    if(errorBox)errorBox.classList.add('d-none');
-    try {
-        const query=auditQueryParams(HistorialState.currentPage,true);
-        const res=await API.request('/billing/audit-history?'+query.toString(),
-            'GET',null,{signal:abort.signal,cache:'no-store'});
-        if(serial!==HistorialState.querySerial)return;
-        if(res.status!=='success')throw new Error(res.message||'No se pudo cargar el historial.');
-        if(res.pagination&&Number.isFinite(Number(res.pagination.total))) {
-            HistorialState.serverMode=true;
-            HistorialState.serverTotal=Math.max(0,Number(res.pagination.total));
-            HistorialState.currentPage=Math.max(1,Number(res.pagination.page)||1);
-            HistorialState.dataFull=Array.isArray(res.data)?res.data:[];
-            HistorialState.dataFiltered=HistorialState.dataFull;
-            renderTable();
-        } else {
-            // Compatibilidad temporal con versiones antiguas de la API.
-            HistorialState.serverMode=false;
-            HistorialState.dataFull=Array.isArray(res.data)?res.data:[];
-            filterData();
-        }
-    }catch(error){
-        if(serial!==HistorialState.querySerial)return;
-        HistorialState.dataFull=[];
-        HistorialState.dataFiltered=[];
-        HistorialState.serverTotal=0;
-        renderTable();
-        if(errorBox){
-            errorBox.classList.remove('d-none');
-            errorBox.textContent=window.txt?.admin_historialcontable?.error_carga
-                || 'No se pudo cargar el historial contable. Revisá la conexión.';
-        }
-        if(error.name!=='AbortError')console.warn('Historial contable sin cargar',error?.name);
-    }finally{
-        if(serial===HistorialState.querySerial)HistorialState.requestAbort=null;
-    }
-}
-
-async function loadInvestigatorsList() {
-    try {
-        const res = await API.request('/users/list-investigators');
-        if (res.status === 'success' && Array.isArray(res.data)) {
-            investigadoresHistorialCache = res.data;
-        } else {
-            investigadoresHistorialCache = [];
-        }
-    } catch (e) {
-        console.error('Error cargando investigadores (historial contable):', e);
-        investigadoresHistorialCache = [];
-    }
-    renderInvestigatorsPanel();
-}
-
-function renderInvestigatorsPanel() {
-    const container = document.getElementById('lista-invest-historial');
-    const emptyEl = document.getElementById('lista-invest-historial-empty');
-    if (!container || !emptyEl) return;
-
-    const q = (document.getElementById('inv-hist-search')?.value || '').trim().toLowerCase();
-    let list = investigadoresHistorialCache;
-    if (q) {
-        list = list.filter((u) => {
-            const nom = `${u.ApellidoA || ''} ${u.NombreA || ''}`.toLowerCase();
-            return nom.includes(q) || String(u.IdUsrA).includes(q);
-        });
-    }
-
-    container.innerHTML = '';
-    if (!list.length) {
-        emptyEl.classList.remove('d-none');
-        return;
-    }
-    emptyEl.classList.add('d-none');
-
-    const sel = HistorialState.filterIdUsr;
-    const fmt = (n) => `$${Number(n || 0).toFixed(2)}`;
-    const lblHist = txHist().btn_ver_historial_tabla || 'Historial';
-    const lblFact = txHist().btn_ir_facturacion || 'Facturación';
-
-    list.forEach((u) => {
-        const active = sel != null && Number(sel) === Number(u.IdUsrA);
-        const item = document.createElement('div');
-        item.className = `list-group-item list-group-item-action d-flex flex-wrap align-items-center justify-content-between gap-2 py-3 ${active ? 'bg-light border-start border-success border-4' : ''}`;
-        item.innerHTML = `
-            <div class="flex-grow-1" style="min-width: 140px;">
-                <div class="fw-bold small">${escapeHtml(u.ApellidoA || '')} ${escapeHtml(u.NombreA || '')}</div>
-                <div class="text-muted" style="font-size: 10px;">ID ${Number(u.IdUsrA) || 0}</div>
-            </div>
-            <div class="text-end">
-                <span class="badge bg-secondary">${fmt(u.SaldoDinero)}</span>
-            </div>
-            <div class="d-flex flex-wrap gap-1">
-                <button type="button" class="btn btn-success btn-sm fw-bold btn-inv-filter" data-id="${Number(u.IdUsrA) || 0}">${escapeHtml(lblHist)}</button>
-                <a class="btn btn-outline-primary btn-sm fw-bold" href="${escapeHtml(billingPageHref('investigador', { idUsr: Number(u.IdUsrA) || 0 }))}">${escapeHtml(lblFact)}</a>
-            </div>
-        `;
-        container.appendChild(item);
+    for (const item of document.querySelectorAll('[data-movement-copy]')) item.textContent = text(item.dataset.movementCopy);
+    for (const item of document.querySelectorAll('[data-movement-placeholder]')) item.placeholder = text(item.dataset.movementPlaceholder);
+    el('movement-filters').addEventListener('submit', event => {
+        event.preventDefault();
+        filters = { type: el('filter-type').value, search: el('search-input').value.trim() };
+        page = 1;
+        void load();
     });
-}
-
-function setupListeners() {
-    document.getElementById('btn-search').addEventListener('click', filterData);
-    document.getElementById('search-input').addEventListener('keyup', (e) => {
-        if(e.key === 'Enter') filterData();
+    el('filter-type').addEventListener('change', () => el('movement-filters').requestSubmit());
+    el('movement-filters').addEventListener('reset', () => {
+        filters = { type: 'all', search: '' };
+        page = 1;
+        void load();
     });
-    document.getElementById('filter-type').addEventListener('change', filterData);
-    document.getElementById('filter-column')?.addEventListener('change', filterData);
-    document.getElementById('search-input')?.addEventListener(
-        'input', debounce(filterData, 350)
-    );
-    document.getElementById('btn-excel')?.addEventListener('click', exportHistorialCsv);
-
-    document.getElementById('btn-inv-ver-todos')?.addEventListener('click', () => {
-        HistorialState.filterIdUsr = null;
-        HistorialState.personSummary = null;
-        renderPersonSummaryBar();
-        renderInvestigatorsPanel();
-        filterData();
-    });
-    document.getElementById('inv-hist-search')?.addEventListener('input', () => debouncedRenderInvestigatorsPanel());
-
-    document.getElementById('lista-invest-historial')?.addEventListener('click', (e) => {
-        const btn = e.target.closest('.btn-inv-filter');
-        if (!btn || !btn.dataset.id) return;
-        const n = parseInt(String(btn.dataset.id), 10);
-        HistorialState.filterIdUsr = Number.isFinite(n) ? n : null;
-        void loadPersonSummaryForFilter();
-        renderInvestigatorsPanel();
-        filterData();
-    });
-}
-
-async function loadPersonSummaryForFilter() {
-    const uid = HistorialState.filterIdUsr;
-    const bar = document.getElementById('hist-person-summary');
-    if (!uid) {
-        HistorialState.personSummary = null;
-        renderPersonSummaryBar();
-        return;
-    }
-    if (bar) {
-        bar.innerHTML = `<span class="small text-muted"><span class="spinner-border spinner-border-sm me-1"></span></span>`;
-    }
-    try {
-        HistorialState.personSummary = await fetchBillingPersonSummary(uid, null, null);
-    } catch (_) {
-        HistorialState.personSummary = null;
-    }
-    renderPersonSummaryBar();
-}
-
-function renderPersonSummaryBar() {
-    const bar = document.getElementById('hist-person-summary');
-    if (!bar) return;
-    const s = HistorialState.personSummary;
-    const h = window.txt?.facturacion?.hub || {};
-    if (!s || HistorialState.filterIdUsr == null) {
-        bar.innerHTML = '';
-        bar.classList.add('d-none');
-        return;
-    }
-    bar.classList.remove('d-none');
-    const lblDebe = h.resumen_debe || 'Debe total';
-    const lblPag = h.resumen_pagado || 'Pagado total';
-    bar.innerHTML = `
-        <div class="alert alert-light border small py-2 mb-0 d-flex flex-wrap align-items-center justify-content-between gap-2">
-            <span class="fw-bold">${escapeHtml(s.nombre || '')} <span class="text-muted">(ID ${HistorialState.filterIdUsr})</span></span>
-            <span>
-                <span class="badge bg-danger me-1">${lblDebe}: $ ${formatBillingMoney(s.debe)}</span>
-                <span class="badge bg-success">${lblPag}: $ ${formatBillingMoney(s.pagado)}</span>
-            </span>
-            <a class="btn btn-outline-primary btn-sm fw-bold" href="${escapeHtml(billingPageHref('investigador', { idUsr: HistorialState.filterIdUsr, all: 1 }))}">${escapeHtml(h.btn_abrir_facturacion || 'Estado de cuenta')}</a>
-        </div>`;
-}
-
-function filterData() {
-    const column = document.getElementById('filter-column').value;
-    const text = auditSearchText(column).toLowerCase();
-    const type = document.getElementById('filter-type').value;
-    if (HistorialState.serverMode) {
-        HistorialState.currentPage=1;
-        void loadData({preservePage:true});
-        return;
-    }
-
-    HistorialState.dataFiltered = HistorialState.dataFull.filter(row => {
-        if (HistorialState.filterIdUsr != null && HistorialState.filterIdUsr !== '') {
-            const rid = row.IdUsrA != null && row.IdUsrA !== '' ? Number(row.IdUsrA) : NaN;
-            if (rid !== Number(HistorialState.filterIdUsr)) return false;
-        }
-
-        // 1. Filtro por Tipo de Operación
-        if (type !== 'all' && row.TipoHistorial !== type) return false;
-
-        // 2. Filtro por Texto
-        if (text) {
-            if (column === 'Investigador') return row.UsrCompleto?.toLowerCase().includes(text);
-            if (column === 'Admin') return row.AdminCompleto?.toLowerCase().includes(text);
-            
-            // CORRECCIÓN AQUÍ: IdFormA en lugar de IdFromA
-            if (column === 'Ref') return row.IdFormA?.toString().includes(text);
-            if (column === 'Transferencia') {
-                return String(row.IdentificadorTransferencia ?? '')
-                    .toLowerCase()
-                    .includes(text);
-            }
-            if (column === 'Comentario') {
-                return String(row.Comentario ?? '')
-                    .toLowerCase()
-                    .includes(text);
-            }
-            
-            // Si es 'all', busca en todos lados
-            const concatData = Object.values(row).join(' ').toLowerCase();
-            if (!concatData.includes(text)) return false;
-        }
-        return true;
-    });
-
-    HistorialState.currentPage = 1; 
-    renderTable();
-}
-
-function renderTable() {
-    const tbody = document.getElementById('table-body-historial');
-    const info = document.getElementById('table-info');
-    tbody.innerHTML = '';
-
-    const start = (HistorialState.currentPage - 1) * HistorialState.itemsPerPage;
-    const end = start + HistorialState.itemsPerPage;
-    const paginatedItems = HistorialState.serverMode
-        ? HistorialState.dataFiltered
-        : HistorialState.dataFiltered.slice(start, end);
-    const totalResults = HistorialState.serverMode
-        ? HistorialState.serverTotal
-        : HistorialState.dataFiltered.length;
-
-    if (paginatedItems.length === 0) {
-        const emptyMsg = txHist().sin_registros || 'No se encontraron registros.';
-        tbody.innerHTML = `<tr><td colspan="9" class="text-center py-4 text-muted">${emptyMsg}</td></tr>`;
-        info.innerText = txHist().info_cero || '0 registros';
-        renderPagination(totalResults);
-        return;
-    }
-
-    paginatedItems.forEach(row => {
-        const tipoH = String(row.TipoHistorial || '');
-        let badgeColor = 'bg-secondary';
-        if (tipoH.includes('PAGO')) badgeColor = 'bg-success';
-        if (tipoH === 'CARGA_SALDO') badgeColor = 'bg-primary';
-        if (tipoH.includes('DEVOLUCION')) badgeColor = 'bg-danger';
-
-        // CORRECCIÓN AQUÍ TAMBIÉN: row.IdFormA
-        const refTexto = (row.IdFormA == 0 || !row.IdFormA) ? '---' : '#' + row.IdFormA;
-
-        const transferTxt =
-            row.IdentificadorTransferencia != null &&
-            String(row.IdentificadorTransferencia).trim() !== ''
-                ? escapeHtml(row.IdentificadorTransferencia)
-                : '—';
-        const commentTxt =
-            row.Comentario != null && String(row.Comentario).trim() !== ''
-                ? escapeHtml(row.Comentario)
-                : '—';
-
-        const tr = document.createElement('tr');
-        tr.innerHTML = `
-            <td class="fw-bold text-muted">#${row.IdHistoPago}</td>
-            <td>${escapeHtml(formatDate(row.fecha))}</td>
-            <td>${escapeHtml(row.AdminCompleto || 'Sistema')}</td>
-            <td class="fw-bold">${escapeHtml(row.UsrCompleto || 'Desconocido')}</td>
-            <td><span class="badge ${badgeColor}">${escapeHtml(tipoH)}</span></td>
-            <td class="text-center fw-bold text-primary">${refTexto === '---' ? '---' : escapeHtml(refTexto)}</td>
-            <td class="text-muted small">${transferTxt}</td>
-            <td class="text-muted small">${commentTxt}</td>
-            <td class="text-end fw-bold ${row.Monto < 0 ? 'text-danger' : ''}">$${(Number.parseFloat(row.Monto) || 0).toFixed(2)}</td>
-        `;
-        tbody.appendChild(tr);
-    });
-
-    const tpl = txHist().table_info || 'Mostrando {a} a {b} de {total} registros';
-    info.innerText = tpl
-        .replace('{a}', String(start + 1))
-        .replace('{b}', String(Math.min(end, totalResults)))
-        .replace('{total}', String(totalResults));
-    renderPagination(totalResults);
-}
-
-// ==========================================
-// PAGINACIÓN AVANZADA (Ventana de 6 botones)
-// ==========================================
-function renderPagination(totalItems) {
-    const ul = document.getElementById('pagination-historial');
-    ul.innerHTML = '';
-
-    const totalPages = Math.ceil(totalItems / HistorialState.itemsPerPage);
-    if (totalPages <= 1) return;
-
-    // Botón Anterior (Deshabilitado si estoy en pag 1)
-    ul.appendChild(createPageItem('«', HistorialState.currentPage - 1, HistorialState.currentPage === 1));
-
-    // Lógica para mostrar solo 6 botones a la vez
-    let startPage = Math.max(1, HistorialState.currentPage - Math.floor(HistorialState.maxVisiblePages / 2));
-    let endPage = Math.min(totalPages, startPage + HistorialState.maxVisiblePages - 1);
-
-    if (endPage - startPage + 1 < HistorialState.maxVisiblePages) {
-        startPage = Math.max(1, endPage - HistorialState.maxVisiblePages + 1);
-    }
-
-    if (startPage > 1) {
-        ul.appendChild(createPageItem('1', 1, false));
-        if (startPage > 2) ul.appendChild(createPageItem('...', null, true));
-    }
-
-    for (let i = startPage; i <= endPage; i++) {
-        ul.appendChild(createPageItem(i, i, false, i === HistorialState.currentPage));
-    }
-
-    if (endPage < totalPages) {
-        if (endPage < totalPages - 1) ul.appendChild(createPageItem('...', null, true));
-        ul.appendChild(createPageItem(totalPages, totalPages, false));
-    }
-
-    // Botón Siguiente (Deshabilitado si estoy en la última pag)
-    ul.appendChild(createPageItem('»', HistorialState.currentPage + 1, HistorialState.currentPage === totalPages));
-}
-
-function createPageItem(text, targetPage, disabled = false, active = false) {
-    const li = document.createElement('li');
-    li.className = `page-item ${disabled ? 'disabled' : ''} ${active ? 'active' : ''}`;
-    
-    const a = document.createElement('a');
-    a.className = `page-link ${active ? 'bg-success border-success text-white' : 'text-success'}`;
-    a.href = '#';
-    a.innerText = text;
-
-    if (!disabled && targetPage !== null) {
-        a.addEventListener('click', (e) => {
-            e.preventDefault();
-            HistorialState.currentPage = targetPage;
-            if(HistorialState.serverMode)void loadData({preservePage:true});
-            else renderTable();
-        });
-    }
-
-    li.appendChild(a);
-    return li;
-}
-
-function formatDate(dateString) {
-    if (dateString == null || String(dateString).trim() === '') return '---';
-    const raw = String(dateString).trim();
-    const isoDate = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-    if (isoDate) {
-        return `${isoDate[3]}/${isoDate[2]}/${isoDate[1]}`;
-    }
-    const isoDt = raw.match(/^(\d{4})-(\d{2})-(\d{2})[T\s](\d{2}):(\d{2})/);
-    if (isoDt) {
-        return `${isoDt[3]}/${isoDt[2]}/${isoDt[1]} ${isoDt[4]}:${isoDt[5]}`;
-    }
-    return raw;
+    el('movement-prev').addEventListener('click', () => { if (page > 1) { page--; void load(); } });
+    el('movement-next').addEventListener('click', () => { if (page < pages) { page++; void load(); } });
+    el('btn-excel').addEventListener('click', exportCsv);
+    await load();
 }

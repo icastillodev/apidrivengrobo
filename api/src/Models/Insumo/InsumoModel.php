@@ -1,6 +1,8 @@
 <?php
 namespace App\Models\Insumo;
 
+use App\Utils\AccountingAudit;
+
 use App\Models\FormDerivacion\FormDerivacionModel;
 
 class InsumoModel {
@@ -468,6 +470,9 @@ public function updateFullInsumo($data) {
             $oldFormStmt->execute([$idForm]);
             $oldForm = $oldFormStmt->fetch(\PDO::FETCH_ASSOC) ?: [];
             $isDerivedDestination = ($instIdRequest > 0 && $this->isDestinationWithActiveDerivation($idForm, $instIdRequest));
+            $auditInst = $instIdRequest ?: (int) AccountingAudit::value($this->db, 'SELECT IdInstitucion FROM formularioe WHERE idformA = ?', [$idForm]);
+            $auditEnabled = $auditInst > 0 && (!$isDerivedDestination || $this->hasTable('facturacion_formulario_derivado'));
+            $auditBefore = $auditEnabled ? AccountingAudit::form($this->db, $auditInst, (int) $idForm, 'insumos', $isDerivedDestination, true) : null;
             $oldItemRows = [];
             if ($isDerivedDestination) {
                 $oldItemsStmt = $this->db->prepare("SELECT IdForminsumo, cantidad FROM forminsumo WHERE idPrecioinsumosformulario = ? ORDER BY IdForminsumo ASC");
@@ -580,6 +585,9 @@ public function updateFullInsumo($data) {
 
             \App\Utils\Auditoria::log($this->db, 'UPDATE_FULL', 'formularioe', "Modificación Administrativa de Pedido Insumos #{$data['idformA']}");
             
+            if ($auditEnabled) {
+                AccountingAudit::formChange($this->db, $auditInst, (int) $idForm, 'insumos', $isDerivedDestination, $auditBefore);
+            }
             $this->db->commit();
             return true;
         } catch (\Exception $e) {

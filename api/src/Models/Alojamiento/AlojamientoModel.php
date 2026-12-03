@@ -2,6 +2,7 @@
 namespace App\Models\Alojamiento;
 use PDO;
 use App\Utils\Auditoria;
+use App\Utils\AccountingAudit;
 use App\Utils\AlojamientoCobro;
 
 class AlojamientoModel {
@@ -144,6 +145,11 @@ class AlojamientoModel {
             $isUpdate = isset($data['is_update']) && ($data['is_update'] === true || $data['is_update'] === "true");
             $historia = !empty($data['historia']) ? (int)$data['historia'] : null;
 
+            $auditInst = (int) $data['IdInstitucion'];
+            $auditBefore = [];
+            if ($isUpdate && $historia) {
+                [, $auditBefore] = $this->housingAuditBefore($historia, $auditInst);
+            }
             if (!$isUpdate || !$historia) {
                 $stmtMax = $this->db->query("SELECT MAX(historia) FROM alojamiento");
                 $historia = (int)$stmtMax->fetchColumn() + 1;
@@ -251,6 +257,8 @@ class AlojamientoModel {
             
             // FORZAR RECALCULO DE TODA LA HISTORIA PARA ASEGURAR COHERENCIA
             $this->recalculateHistory($historia);
+            $this->auditHousingAccount($historia, $auditInst, $auditBefore, 'Facturación del nuevo tramo de alojamiento',
+                ['low_price' => 'Tarifa mínima por unidad', 'high_price' => 'Tarifa máxima por unidad']);
 
             $this->db->commit();
             return $idNewTramo;
@@ -288,10 +296,12 @@ class AlojamientoModel {
     public function deleteRow($idAlojamiento, $historiaId) {
         $this->db->beginTransaction();
         try {
+            [$auditInst, $auditBefore] = $this->housingAuditBefore($historiaId, 0, (int) $idAlojamiento);
             $this->db->prepare("DELETE FROM alojamiento WHERE IdAlojamiento = ?")->execute([$idAlojamiento]);
             $this->recalculateHistory($historiaId);
             
             Auditoria::log($this->db, 'DELETE', 'alojamiento', "Eliminó tramo ID: $idAlojamiento (Historia: $historiaId)");
+            $this->auditHousingAccount($historiaId, $auditInst, $auditBefore, 'Retiro de tramo del alojamiento', ['paid' => 'Importe registrado como pagado']);
             $this->db->commit();
             return true;
         } catch (\Exception $e) { $this->db->rollBack(); throw $e; }
@@ -300,6 +310,7 @@ class AlojamientoModel {
     public function updateRow($data) {
         $this->db->beginTransaction();
         try {
+            [$auditInst, $auditBefore] = $this->housingAuditBefore((int) $data['historia'], 0, (int) $data['IdAlojamiento']);
             $sql = "UPDATE alojamiento SET fechavisado = ?, CantidadCaja = ?, observaciones = ? WHERE IdAlojamiento = ?";
             $this->db->prepare($sql)->execute([$data['fechavisado'], (int)$data['CantidadCaja'], $data['observaciones'], (int)$data['IdAlojamiento']]);
 
@@ -315,6 +326,7 @@ class AlojamientoModel {
             $this->recalculateHistory($data['historia']);
             Auditoria::log($this->db, 'UPDATE', 'alojamiento', "Editó tramo ID: " . $data['IdAlojamiento']);
             
+            $this->auditHousingAccount((int) $data['historia'], $auditInst, $auditBefore, 'Edición del tramo de alojamiento');
             $this->db->commit();
             return true;
         } catch (\Exception $e) { $this->db->rollBack(); throw $e; }
@@ -370,6 +382,7 @@ public function recalculateHistory($historiaId) {
     public function finalizarHistoria($historiaId, $fechaCierre) {
         $this->db->beginTransaction();
         try {
+            [$auditInst, $auditBefore] = $this->housingAuditBefore($historiaId);
             $hoy = date('Y-m-d');
             $stmtMin = $this->db->prepare("SELECT MIN(fechavisado) as inicio FROM alojamiento WHERE historia = ?");
             $stmtMin->execute([$historiaId]);
@@ -385,6 +398,7 @@ public function recalculateHistory($historiaId) {
             $this->recalculateHistory($historiaId);
             
             Auditoria::log($this->db, 'UPDATE', 'alojamiento', "Finalizó Historia ID: $historiaId ($fechaCierre)");
+            $this->auditHousingAccount($historiaId, $auditInst, $auditBefore, 'Cierre del alojamiento');
             $this->db->commit();
             return true;
         } catch (\Exception $e) { $this->db->rollBack(); throw $e; }
@@ -393,6 +407,7 @@ public function recalculateHistory($historiaId) {
     public function desfinalizarHistoria($historiaId) {
         $this->db->beginTransaction();
         try {
+            [$auditInst, $auditBefore] = $this->housingAuditBefore($historiaId);
             $sql = "UPDATE alojamiento SET finalizado = 0, hastafecha = NULL, totaldiasdefinidos = 0, cuentaapagar = 0 
                     WHERE IdAlojamiento = (SELECT id FROM (SELECT MAX(IdAlojamiento) as id FROM alojamiento WHERE historia = ?) as t)";
             $this->db->prepare($sql)->execute([$historiaId]);
@@ -402,6 +417,7 @@ public function recalculateHistory($historiaId) {
             $this->recalculateHistory($historiaId);
 
             Auditoria::log($this->db, 'UPDATE', 'alojamiento', "Desfinalizó Historia ID: $historiaId");
+            $this->auditHousingAccount($historiaId, $auditInst, $auditBefore, 'Reapertura del alojamiento');
             $this->db->commit();
             return true;
         } catch (\Exception $e) { $this->db->rollBack(); throw $e; }
@@ -410,6 +426,7 @@ public function recalculateHistory($historiaId) {
     public function updateHistoryConfig($data) {
         $this->db->beginTransaction();
         try {
+            [$auditInst, $auditBefore] = $this->housingAuditBefore((int) $data['historia']);
             $historia = $data['historia'];
             $idTipoAlojamiento = $data['IdTipoAlojamiento'];
 
@@ -446,6 +463,7 @@ public function recalculateHistory($historiaId) {
             $this->recalculateHistory($historia);
             Auditoria::log($this->db, 'UPDATE', 'alojamiento', "Reconfiguró variables base de Historia ID: $historia");
             
+            $this->auditHousingAccount((int) $data['historia'], $auditInst, $auditBefore, 'Reconfiguración de la cuenta del alojamiento', ['low_price' => 'Tarifa mínima por unidad', 'high_price' => 'Tarifa máxima por unidad']);
             $this->db->commit();
             return true;
         } catch (\Exception $e) { 
@@ -454,21 +472,50 @@ public function recalculateHistory($historiaId) {
         }
     }
 
-    public function updatePrice($idAlojamiento, $nuevoPrecio) {
-        $this->db->beginTransaction();
-        try {
-            $this->db->prepare("UPDATE alojamiento SET PrecioCajaMomento = ? WHERE IdAlojamiento = ?")->execute([$nuevoPrecio, $idAlojamiento]);
-            
-            $stmt = $this->db->prepare("SELECT historia FROM alojamiento WHERE IdAlojamiento = ?");
-            $stmt->execute([$idAlojamiento]);
-            $historia = $stmt->fetchColumn();
-
-            $this->recalculateHistory($historia);
-            Auditoria::log($this->db, 'UPDATE', 'alojamiento', "Ajustó precio a $nuevoPrecio en tramo ID: $idAlojamiento");
-            
-            $this->db->commit();
+    public function updatePrice($idAlojamiento, $nuevoPrecio, int $instId, int $actor) {
+        return AccountingAudit::transaction($this->db, function () use ($idAlojamiento, $nuevoPrecio, $instId, $actor) {
+            $priceSql = 'SELECT historia, IdUsrA, PrecioCajaMomento AS price FROM alojamiento
+                         WHERE IdAlojamiento = ? AND IdInstitucion = ?';
+            $key = [(int) $idAlojamiento, $instId];
+            $before = AccountingAudit::snapshot($this->db, $priceSql, $key, true);
+            if (!$before) {
+                throw new \RuntimeException('No se encontró ese tramo en la institución.');
+            }
+            $history = (int) $before['historia'];
+            $oldAccount = AccountingAudit::housing($this->db, $instId, $history, true);
+            $this->db->prepare('UPDATE alojamiento SET PrecioCajaMomento = ? WHERE IdAlojamiento = ? AND IdInstitucion = ?')
+                ->execute([$nuevoPrecio, ...$key]);
+            $this->recalculateHistory($history);
+            $after = AccountingAudit::snapshot($this->db, $priceSql, $key);
+            $newAccount = AccountingAudit::housing($this->db, $instId, $history);
+            AccountingAudit::change($this->db, $instId, $actor, 'CAMBIO_PRECIO', 'tramo', (int) $idAlojamiento,
+                'Precio del tramo de alojamiento #' . $history, $before['price'], $after['price'], (int) $before['IdUsrA'],
+                AccountingAudit::differences($oldAccount, $newAccount, ['total' => 'Total del alojamiento']));
             return true;
-        } catch (\Exception $e) { $this->db->rollBack(); throw $e; }
+        });
+    }
+
+    private function housingAuditBefore(int $history, int $instId = 0, int $segment = 0): array
+    {
+        if ($instId <= 0) {
+            $session = Auditoria::getDatosSesion();
+            $instId = (int) $session['instId'];
+        }
+        if ($instId <= 0 || !AccountingAudit::value($this->db,
+            'SELECT IdAlojamiento FROM alojamiento WHERE historia = ? AND IdInstitucion = ?'
+            . ($segment ? ' AND IdAlojamiento = ?' : '') . ' LIMIT 1',
+            $segment ? [$history, $instId, $segment] : [$history, $instId])) {
+            throw new \RuntimeException('No se encontró ese alojamiento en la institución.');
+        }
+        return [$instId, AccountingAudit::housing($this->db, $instId, $history, true)];
+    }
+
+    private function auditHousingAccount(int $history, int $instId, array $before, string $concept, array $fields = []): void
+    {
+        $after = AccountingAudit::housing($this->db, $instId, $history);
+        AccountingAudit::change($this->db, $instId, AccountingAudit::actor(), 'AJUSTE_ALOJAMIENTO', 'alojamiento',
+            $history, $concept, $before['total'] ?? null, $after['total'] ?? null,
+            (int) ($after['owner'] ?? $before['owner'] ?? 0) ?: null, AccountingAudit::differences($before, $after, $fields));
     }
     // ==========================================================
     // MÓDULO DE CÓDIGOS QR (TOKENS PÚBLICOS)
