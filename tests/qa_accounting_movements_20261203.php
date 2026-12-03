@@ -121,4 +121,10 @@ try {
     throw new RuntimeException('missing institution accepted');
 } catch (InvalidArgumentException $expected) {
 }
+unset($_SERVER['HTTP_AUTHORIZATION'], $_SERVER['REDIRECT_HTTP_AUTHORIZATION']);
+$_GET = ['movements' => '1'];
+ob_start();
+(new \App\Controllers\BillingController($db))->exportAuditHistoryCsv();
+$unauthenticated = json_decode(ob_get_clean(), true, 512, JSON_THROW_ON_ERROR);
+check(http_response_code() === 401 && $unauthenticated['status'] === 'error', 'export stops after rejecting a missing session');
 echo "OK: movements, actor, types, scoped search, CSV, rollback and history (" . ($mysql ? 'MySQL' : 'SQLite') . ").\n";
