@@ -5,7 +5,7 @@
 import { API } from '../../../../api.js';
 import { hideLoader, showLoader } from '../../../../components/LoaderComponent.js';
 import { formatBillingMoney, billingPdfFormularioIdDisplay, billingPdfMarcaExentoLarga } from '../billingLocale.js';
-import { renderBillingTotalUndo } from './billingTotalUndo.js?v=20261203-undo';
+import { billingTotalInputAttrs, renderBillingTotalSave, renderBillingTotalDraftHint, renderBillingTotalUndo } from './billingTotalUndo.js?v=20261203-save';
 
 export const openReactiveModal = async (idformA) => {
     try {
@@ -33,11 +33,7 @@ export const openReactiveModal = async (idformA) => {
 
         const derRea = d.es_facturacion_derivada === true || d.es_facturacion_derivada == 1 || d.es_facturacion_derivada === '1';
         const blockTotalRea = !!d.solo_lectura || (d.is_exento == 1) || derRea;
-        const hintAutoSaveRea = String(t.hint_total_auto_save || '').replace(/"/g, '&quot;');
-        const hintGuardarBtnRea = String(t.hint_guardar_total_btn || '').replace(/"/g, '&quot;');
-        const totalInputAttrsRea = blockTotalRea
-            ? 'readonly disabled step="0.01" min="0" inputmode="decimal"'
-            : `data-billing-total-orig="${total.toFixed(2)}" step="0.01" min="0" inputmode="decimal" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}" onblur="window.billingPersistTotalBlur('REACTIVO',${idformA},'mdl-rea-total')" title="${hintAutoSaveRea}"`;
+        const totalInputAttrsRea = billingTotalInputAttrs(total, blockTotalRea ? 'disabled' : '');
 
         // --- LÓGICA DE BADGES ---
         let badgeEstado = d.is_exento == 1 ? `<span class="badge bg-info text-dark shadow-sm">${t.badge_exento || 'EXENTO'}</span>` :
@@ -136,10 +132,10 @@ export const openReactiveModal = async (idformA) => {
                                     <label class="form-label fw-bold text-primary small uppercase">${t.lbl_costo_total || 'Costo Total'}</label>
                                     <div class="input-group">
                                         <span class="input-group-text">$</span>
-                                        <input type="number" id="mdl-rea-total" class="form-control fw-bold text-primary fs-4" value="${total.toFixed(2)}" ${totalInputAttrsRea}>
-                                        <button class="btn btn-primary" type="button" ${blockTotalRea ? 'disabled' : ''} onclick="window.toggleEditTotalRea(${idformA})" title="${hintGuardarBtnRea}"><i class="bi bi-pencil-fill"></i></button>
+                                        <input type="number" id="mdl-rea-total" class="form-control fw-bold text-primary fs-4" value="${total.toFixed(2)}" aria-describedby="mdl-rea-total-draft" ${totalInputAttrsRea}>
+                                        ${blockTotalRea ? '' : renderBillingTotalSave('REACTIVO', idformA, 'mdl-rea-total')}
                                     </div>
-                                    ${blockTotalRea ? '' : renderBillingTotalUndo(d.total_undo, 'REACTIVO', idformA)}
+                                    ${blockTotalRea ? '' : renderBillingTotalDraftHint('mdl-rea-total') + renderBillingTotalUndo(d.total_undo, 'REACTIVO', idformA)}
                                 </div>
 
                                 <div class="p-3 border rounded bg-white shadow-sm">

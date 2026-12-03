@@ -4,7 +4,7 @@
 html {
     background-color: #f4f7f6;
 }
-[data-bs-theme="dark"] html {
+html[data-bs-theme="dark"] {
     background-color: #121212;
 }
 

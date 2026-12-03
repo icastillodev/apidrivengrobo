@@ -5,18 +5,18 @@ import { GeckoVoice } from './GeckoVoice.js';
 import { GeckoSearch, initGlobalSearchUI } from './GeckoSearch.js';
 
 import { getSession, applyGlobalHeadConfigs, updateBreadcrumbInstitution, UserPreferences } from './menujs/MenuConfig.js';
-import { injectMenuStyles } from './menujs/MenuStyles.js';
+import { injectMenuStyles } from './menujs/MenuStyles.js?v=20261203-save';
 import { getMenuTemplates } from './menujs/MenuTemplates.js';
 import { renderTopMenuStructure, renderSideMenuStructure } from './menujs/MenuRender.js';
 import { setupEventListeners } from './menujs/MenuEvents.js';
 import { refreshMenuNotifications } from './menujs/MenuNotifications.js';
 import { applyPageTitle, translatePage } from '../utils/i18n.js';
 import { refreshInstModulesSnapshot, filterMenuIdsByModulos } from '../modulesAccess.js';
-import { initCapacitacionHelpFab, initCapacitacionModalHelpDelegation } from './CapacitacionHelpFab.js?v=20261006e';
+import { initCapacitacionHelpFab, initCapacitacionModalHelpDelegation } from './CapacitacionHelpFab.js?v=20261203-save';
 import {
   initCapacitacionPageHelpDelegation,
   initGeckoHelpMenuDropdownActions,
-} from './CapacitacionPageHelpMenu.js?v=20260703';
+} from './CapacitacionPageHelpMenu.js?v=20261203-save';
 import { tryAutoStartCapacitacionTour } from '../utils/capacitacionTourAuto.js?v=20260703';
 
 export { refreshMenuNotifications }; 

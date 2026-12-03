@@ -13,7 +13,7 @@ import {
     billingPdfMarcaExentoLarga
 } from './billingLocale.js';
 import './billingPayments.js';
-import './modals/manager.js?v=20261203-undo';
+import './modals/manager.js?v=20261203-save';
 import { setBillingResultsLoadingInline } from './billingResultsLoading.js';
 import { initBillingPageHub } from './billingPersonHub.js?v=20261203-centro';
 

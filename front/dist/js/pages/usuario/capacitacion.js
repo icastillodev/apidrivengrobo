@@ -3,7 +3,7 @@ import {
   isCapacitacionFabHidden,
   setCapacitacionFabHidden,
   refreshCapacitacionHelpFab,
-} from '../../components/CapacitacionHelpFab.js';
+} from '../../components/CapacitacionHelpFab.js?v=20261203-save';
 import { startCapacitacionInteractiveTour } from '../../components/CapacitacionInteractiveTour.js';
 import { filterMenuIdsByModulos, ensureInstModulesLoaded } from '../../modulesAccess.js';
 import {

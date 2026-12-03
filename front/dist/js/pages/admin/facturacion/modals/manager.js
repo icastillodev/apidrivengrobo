@@ -4,11 +4,11 @@
  */
 import { API } from '../../../../api.js';
 import { hideLoader, showLoader } from '../../../../components/LoaderComponent.js'; 
-import { openAnimalModal } from './animalModal.js?v=20261203-undo';
-import { openAlojModal } from './alojamientos/alojModal.js?v=20261203-undo';
-import { openReactiveModal } from './reactiveModal.js?v=20261203-undo';
-import { openInsumoModal } from './insumoModal.js?v=20261203-undo';
-import { billingTotalTarget, totalUndoCopy } from './billingTotalUndo.js?v=20261203-undo';
+import { openAnimalModal } from './animalModal.js?v=20261203-save';
+import { openAlojModal } from './alojamientos/alojModal.js?v=20261203-save';
+import { openReactiveModal } from './reactiveModal.js?v=20261203-save';
+import { openInsumoModal } from './insumoModal.js?v=20261203-save';
+import { billingTotalTarget, totalUndoCopy } from './billingTotalUndo.js?v=20261203-save';
 import { formatBillingMoney, pdfColsPrecioDebePagoTotal, billingPdfFormularioIdDisplay, billingPdfMarcaExentoLarga, billingInsumoMontoTotalCobrable, billingPdfFormularioTaxonomia } from '../billingLocale.js';
 
 const txBM = () => window.txt?.facturacion?.billing_modal || {};
@@ -64,7 +64,6 @@ function bmErrFijarPrecio(res) {
     return tx.billing_fijar_error_generico || 'Error';
 }
 
-/** Evita doble POST si blur y otro evento coinciden. */
 let billingPersistTotalBusy = false;
 
 async function refreshBillingTotal(kind, id, modal) {
@@ -76,64 +75,83 @@ async function refreshBillingTotal(kind, id, modal) {
     }
 }
 
-/**
- * Guarda el total del modal (animal / reactivo / insumo / aloj) si cambió respecto a `data-billing-total-orig`.
- * @param {'ANIMAL'|'REACTIVO'|'INSUMO'|'ALOJ'} kind
- * @param {number|string} id idformA o historia (aloj)
- * @param {string} inputId id del input
- * @param {boolean} skipIfUnchanged si true, no llama API si el valor no cambió (blur); el botón azul usa el mismo criterio
- */
-async function billingPersistTotalFromField(kind, id, inputId, skipIfUnchanged) {
-    if (billingPersistTotalBusy) return;
-    const inp = document.getElementById(inputId);
-    if (!inp || inp.readOnly || inp.disabled) return;
+/** Un borrador no cambia el total que usan los pagos ni las fichas. */
+const committedBillingTotal = field => Number(field?.dataset.billingTotalOrig ?? field?.value);
 
-    const orig = parseFloat(String(inp.dataset.billingTotalOrig ?? '').replace(',', '.'));
-    const nuevo = parseFloat(String(inp.value ?? '').replace(',', '.'));
-    if (!Number.isFinite(nuevo) || nuevo < 0) {
-        if (window.Swal) {
-            await Swal.fire(window.txt?.generales?.error || 'Error', bmErrFijarPrecio({ error_code: 'billing_fijar_invalido' }), 'warning');
-        }
-        if (Number.isFinite(orig)) inp.value = orig.toFixed(2);
+function updateBillingTotalDraft(input) {
+    const modal = input.closest('#modal-container .modal');
+    if (!modal) return null;
+    const button = [...modal.querySelectorAll('[data-total-save-input]')].find(b => b.dataset.totalSaveInput === input.id);
+    if (!button) return null;
+    const previous = committedBillingTotal(input);
+    const dirty = input.validity.badInput || !input.value || Math.abs(input.valueAsNumber - previous) >= 0.009;
+    button.disabled = !dirty || input.disabled || input.readOnly || billingPersistTotalBusy;
+    document.getElementById(input.id + '-draft')?.classList.toggle('d-none', !dirty);
+    return button;
+}
+
+document.addEventListener('input', event => {
+    if (event.target instanceof HTMLInputElement && event.target.hasAttribute('data-billing-total-orig')) {
+        updateBillingTotalDraft(event.target);
+    }
+});
+document.addEventListener('keydown', event => {
+    if (event.key !== 'Enter' || !(event.target instanceof HTMLInputElement)
+        || !event.target.hasAttribute('data-billing-total-orig')) return;
+    event.preventDefault();
+    const button = updateBillingTotalDraft(event.target);
+    if (button && !button.disabled) button.focus();
+});
+
+document.addEventListener('click', async event => {
+    const button = event.target instanceof Element ? event.target.closest('[data-total-save-input]') : null;
+    const modal = button?.closest('#modal-container .modal');
+    if (!modal || button.disabled || billingPersistTotalBusy) return;
+    const { totalSaveKind: kind, totalSaveId: id, totalSaveInput } = button.dataset;
+    const inp = document.getElementById(totalSaveInput);
+    const target = billingTotalTarget(kind, id);
+    if (!target || !inp || !modal.contains(inp) || inp.readOnly || inp.disabled) return;
+
+    const nuevo = inp.valueAsNumber;
+    const g = window.txt?.generales || {};
+    const copy = totalUndoCopy();
+    if (!Number.isFinite(nuevo) || nuevo < 0 || !inp.validity.valid) {
+        if (window.Swal) await Swal.fire(g.error || 'Error', bmErrFijarPrecio({ error_code: 'billing_fijar_invalido' }), 'warning');
+        inp.focus();
         return;
     }
-    if (skipIfUnchanged && Number.isFinite(orig) && Math.abs(nuevo - orig) < 0.009) return;
-
-    const target = billingTotalTarget(kind, id);
-    if (!target) return;
-    const modal = inp.closest('.modal');
+    if (Math.abs(nuevo - committedBillingTotal(inp)) < 0.009) return;
 
     billingPersistTotalBusy = true;
+    button.disabled = true;
+    inp.readOnly = true;
     showLoader();
     let saved = false;
     try {
         const res = await API.request(target.endpoint, 'POST', { ...target.record, total: nuevo });
         if (res.status !== 'success') {
-            if (window.Swal) {
-                await Swal.fire(window.txt?.generales?.error || 'Error', bmErrFijarPrecio(res), 'error');
-            }
-            if (Number.isFinite(orig)) inp.value = orig.toFixed(2);
+            if (window.Swal) await Swal.fire(g.error || 'Error', bmErrFijarPrecio(res), 'error');
             return;
         }
         saved = true;
         inp.dataset.billingTotalOrig = nuevo.toFixed(2);
-        await refreshBillingTotal(kind, id, modal);
+        modal.querySelector('[data-billing-total-undo]')?.remove();
+        await refreshBillingTotal(kind, Number(id), modal);
     } catch (e) {
         console.error(e);
-        if (!saved) {
-            if (window.Swal) Swal.fire(window.txt?.generales?.error || 'Error', totalUndoCopy().error, 'error');
-            if (Number.isFinite(orig)) inp.value = orig.toFixed(2);
-        }
+        if (!saved && window.Swal) await Swal.fire(g.error || 'Error', copy.error, 'error');
     } finally {
         billingPersistTotalBusy = false;
+        if (inp.isConnected) {
+            inp.readOnly = false;
+            updateBillingTotalDraft(inp);
+        }
         hideLoader();
     }
-}
-
-/** Desde HTML: `onblur="window.billingPersistTotalBlur('ANIMAL', id, 'mdl-ani-total')"` */
-window.billingPersistTotalBlur = async (kind, id, inputId) => {
-    await billingPersistTotalFromField(kind, id, inputId, true);
-};
+    if (saved && window.Swal) {
+        Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: copy.saved, showConfirmButton: false, timer: 2400 });
+    }
+});
 
 document.addEventListener('click', async (event) => {
     const button = event.target instanceof Element ? event.target.closest('[data-total-undo-change]') : null;
@@ -274,8 +292,9 @@ window.renderAndShowModal = (html, modalId) => {
 // LÓGICA DE PAGOS: ANIMALES (Formularios Vivos)
 // ==========================================
 window.ajustarPago = async (accion, id) => {
+    if (billingPersistTotalBusy) return;
     let monto = parseFloat(document.getElementById('mdl-ani-monto-accion').value || 0);
-    const total = parseFloat(document.getElementById('mdl-ani-total').value);
+    const total = committedBillingTotal(document.getElementById('mdl-ani-total'));
     const pagado = parseFloat(document.getElementById('mdl-ani-pagado-val').value);
     const saldo = parseFloat(document.getElementById('mdl-ani-saldo-val').value);
     const debe = Math.max(0, total - pagado);
@@ -343,10 +362,6 @@ window.ajustarPago = async (accion, id) => {
             hideLoader();
         }
     }
-};
-
-window.toggleEditTotal = async (id) => {
-    await billingPersistTotalFromField('ANIMAL', id, 'mdl-ani-total', true);
 };
 
 // ==========================================
@@ -433,16 +448,13 @@ window.ajustarPagoAloj = async (accion, id) => {
     }
 };
 
-window.toggleEditTotalAloj = async (id) => {
-    await billingPersistTotalFromField('ALOJ', id, 'mdl-aloj-total', true);
-};
-
 // ==========================================
 // LÓGICA DE PAGOS: REACTIVOS
 // ==========================================
 window.ajustarPagoRea = async (accion, id) => {
+    if (billingPersistTotalBusy) return;
     let monto = parseFloat(document.getElementById('mdl-rea-monto-accion').value || 0);
-    const total = parseFloat(document.getElementById('mdl-rea-total').value);
+    const total = committedBillingTotal(document.getElementById('mdl-rea-total'));
     const pagado = parseFloat(document.getElementById('mdl-rea-pagado-val').value);
     const saldo = parseFloat(document.getElementById('mdl-rea-saldo-val').value);
     const debe = Math.max(0, total - pagado);
@@ -495,18 +507,15 @@ window.ajustarPagoRea = async (accion, id) => {
     }
 };
 
-window.toggleEditTotalRea = async (id) => {
-    await billingPersistTotalFromField('REACTIVO', id, 'mdl-rea-total', true);
-};
-
 // ==========================================
 // LÓGICA DE PAGOS: INSUMOS GENERALES
 // ==========================================
 window.ajustarPagoIns = async (accion, id) => {
+    if (billingPersistTotalBusy) return;
     const inputMonto = document.getElementById('mdl-ins-monto-accion');
     let montoIngresado = parseFloat(inputMonto.value || 0);
     
-    const totalCosto = parseFloat(document.getElementById('mdl-ins-total').value);
+    const totalCosto = committedBillingTotal(document.getElementById('mdl-ins-total'));
     const yaPagado = parseFloat(document.getElementById('mdl-ins-pagado-val').value);
     const saldoTitular = parseFloat(document.getElementById('mdl-ins-saldo-val').value);
     
@@ -562,10 +571,6 @@ window.ajustarPagoIns = async (accion, id) => {
             hideLoader();
         }
     }
-};
-
-window.toggleEditTotalIns = async (id) => {
-    await billingPersistTotalFromField('INSUMO', id, 'mdl-ins-total', true);
 };
 
 window.guardarPrecioLineaInsumo = async (idForminsumo, idformA) => {
@@ -821,7 +826,7 @@ window.descargarFichaAlojPDF = async (historiaId) => {
     const tipoCaja = getTxt('pdf-aloj-tipo');
     const protocolo = getTxt('pdf-aloj-prot');
     const totalDias = getTxt('pdf-aloj-dias');
-    const costoTotalNum = parseFloat(getVal('mdl-aloj-total')) || 0;
+    const costoTotalNum = committedBillingTotal(document.getElementById('mdl-aloj-total')) || 0;
     const pagadoNum = parseFloat(document.getElementById('mdl-aloj-pagado-val')?.value || 0);
     const isExAloj = document.getElementById('mdl-aloj-exento')?.value === '1';
     const biPdf = txBIPdf();

@@ -1980,8 +1980,6 @@ alojamientos: {
             billing_fijar_invalido: "Enter a valid numeric total (≥ 0).",
             billing_fijar_aloj_no_encontrado: "No lodging stay was found for that history ID in this institution.",
             billing_fijar_error_generico: "The total could not be saved. Please try again or contact support.",
-            hint_total_auto_save: "Edit the amount; it saves when you leave the field or press Enter.",
-            hint_guardar_total_btn: "Save the total now (same as leaving the field).",
             lbl_saldo_disponible_uc: "AVAILABLE BALANCE",
             lbl_costo_total_uc: "TOTAL COST",
             lbl_pagado_line: "PAID:",

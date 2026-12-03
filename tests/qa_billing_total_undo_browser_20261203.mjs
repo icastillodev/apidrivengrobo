@@ -23,7 +23,13 @@ const app = `<!doctype html><html lang="es"><body>
     <div id="modal-container"></div>
     <script>
         window.txt = { facturacion: { billing_modal: {} }, generales: {} };
-        window.Swal = { fire: async () => ({ isConfirmed: true }) };
+        window.notices = [];
+        window.Swal = { fire: async (...args) => { window.notices.push(args); return { isConfirmed: false }; } };
+        document.addEventListener('DOMContentLoaded', () => {
+            const style = document.createElement('style');
+            style.textContent = '.d-none{display:none!important}';
+            document.head.append(style);
+        });
         window.bootstrap = { Modal: class {
             constructor(el){ this.el = el; el.fixtureModal = this; }
             show(){ this.el.classList.add('show'); this.el.removeAttribute('aria-hidden'); this.el.setAttribute('aria-modal', 'true'); }
@@ -125,11 +131,27 @@ try {
         return input;
     };
     const button = page.getByRole('button', { name: 'Deshacer', exact: true });
+    const save = page.getByRole('button', { name: 'Guardar total', exact: true });
     for (const kind of Object.keys(types)) {
         const total = await open(kind);
         assert.equal(await button.count(), 0);
+        assert.equal(await save.isDisabled(), true);
+        const beforeRequests = sent.length;
+        await total.fill('21');
+        await total.blur();
+        await open(kind);
+        assert.equal(Number(await total.inputValue()), 120, 'unconfirmed value discarded on reopen');
+        assert.equal(sent.length, beforeRequests);
         await total.fill('40');
+        await total.press('Tab');
+        await total.focus();
         await total.press('Enter');
+        await page.getByText(/Importe sin guardar/).waitFor();
+        assert.equal(sent.length, beforeRequests, 'typing, blur and Enter must not save');
+        assert.equal(await button.count(), 0);
+        await save.click();
+        await page.waitForFunction(() => window.notices.some(([notice]) => notice?.title === 'Total guardado'));
+        assert.equal(sent.length, beforeRequests + 1);
         try {
             await button.waitFor();
         } catch (err) {
@@ -149,12 +171,13 @@ try {
     assert.equal(sent.length, 8);
     const entry = await open('ANIMAL');
     await entry.fill('50');
-    await entry.press('Enter');
+    await save.click();
     await button.waitFor();
     readOnly = true;
     await open('ANIMAL');
     assert.equal(await button.count(), 0);
     assert.equal(await entry.isDisabled(), true);
+    assert.equal(await save.count(), 0);
     readOnly = false;
     records.ANIMAL.stale = true;
     await open('ANIMAL');
@@ -163,7 +186,7 @@ try {
     assert.equal(records.ANIMAL.total, 50);
     assert.deepEqual(conflicts, ['/billing/update-animal']);
     assert.deepEqual(errors, []);
-    console.log('OK: the four totals expose undo only after saving, retain it on reopen and hide stale or read-only actions.');
+    console.log('OK: the four totals require explicit save, show success and undo, and hide stale or read-only actions.');
 } finally {
     if (browser) await browser.close();
     await new Promise(done => server.close(done));

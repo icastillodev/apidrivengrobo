@@ -591,6 +591,7 @@ function getDarkModeStyles() {
 
         /* --- FONDOS Y TARJETAS GLOBALES --- */
         /* Forzamos el fondo del body y sobreescribimos estilos en línea */
+        html[data-bs-theme="dark"],
         [data-bs-theme="dark"] body { background-color: var(--bs-body-bg) !important; }
         
         [data-bs-theme="dark"] .card, 

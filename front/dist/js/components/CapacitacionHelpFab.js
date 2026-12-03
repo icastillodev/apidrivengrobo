@@ -20,6 +20,8 @@ export const FAB_HIDDEN_KEY = 'gecko_hide_capacitacion_fab';
 
 const FAB_ID = 'gecko-capacitacion-fab';
 const MODAL_HELP_ID = 'gecko-capacitacion-modal-help';
+let fabResizeObserver;
+let fabMountRevision = 0;
 
 function t(k, fb) {
   const parts = k.split('.');
@@ -35,8 +37,12 @@ export function isCapacitacionFabHidden() {
 }
 
 export function setCapacitacionFabHidden(hidden) {
-  if (hidden) localStorage.setItem(FAB_HIDDEN_KEY, '1');
-  else localStorage.removeItem(FAB_HIDDEN_KEY);
+  if (hidden) {
+    localStorage.setItem(FAB_HIDDEN_KEY, '1');
+    removeFab();
+  } else {
+    localStorage.removeItem(FAB_HIDDEN_KEY);
+  }
   syncCapUiPrefsToBackend();
 }
 
@@ -45,9 +51,13 @@ function removeModalHelpStrip() {
 }
 
 function removeFab() {
+  ++fabMountRevision;
+  fabResizeObserver?.disconnect();
+  fabResizeObserver = undefined;
   document.getElementById(FAB_ID)?.remove();
   removeModalHelpStrip();
   document.body.classList.remove('gecko-capacitacion-fab-pad');
+  document.body.style.removeProperty('--gecko-help-bar-height');
   delete window.__geckoCapHelpCtx;
 }
 
@@ -59,7 +69,7 @@ function capacitacionHref(slug) {
 }
 
 const HELP_BAR_STACK_CSS =
-  'body.gecko-capacitacion-fab-pad{padding-bottom:88px!important;}' +
+  'body.gecko-capacitacion-fab-pad:has(> #gecko-capacitacion-fab){padding-bottom:var(--gecko-help-bar-height,0px)!important;}' +
   '#gecko-capacitacion-fab .gecko-fab-actions{flex-wrap:wrap;}' +
   /* Por debajo de backdrop (1050), modal (1055) y SweetAlert (1060). */
   '#gecko-capacitacion-fab{z-index:1025!important;}' +
@@ -149,6 +159,7 @@ export async function refreshCapacitacionHelpFab() {
  */
 export async function initCapacitacionHelpFab() {
   removeFab();
+  const revision = fabMountRevision;
   ensureFabStyles();
 
   const pathname = window.location.pathname || '';
@@ -192,7 +203,8 @@ export async function initCapacitacionHelpFab() {
   expandFacturacionPathsIfAllowed(allowed);
   expandConfigSubpathsIfAllowed(allowed);
   expandComunicacionSubpathsIfAllowed(allowed);
-  if (!allowed.has(menuPath)) {
+  if (!allowed.has(menuPath) || revision !== fabMountRevision || isCapacitacionFabHidden()
+    || (window.location.pathname || '') !== pathname) {
     return;
   }
 
@@ -264,7 +276,6 @@ export async function initCapacitacionHelpFab() {
 
   bar.querySelector('.gecko-fab-dismiss')?.addEventListener('click', () => {
     setCapacitacionFabHidden(true);
-    removeFab();
     if (typeof Swal !== 'undefined') {
       Swal.fire({
         icon: 'success',
@@ -281,6 +292,16 @@ export async function initCapacitacionHelpFab() {
   });
 
   document.body.appendChild(bar);
+  const syncFabHeight = () => {
+    if (bar.isConnected && !isCapacitacionFabHidden()) {
+      document.body.style.setProperty('--gecko-help-bar-height', `${Math.ceil(bar.getBoundingClientRect().height)}px`);
+    }
+  };
   document.body.classList.add('gecko-capacitacion-fab-pad');
+  syncFabHeight();
+  if (typeof ResizeObserver !== 'undefined') {
+    fabResizeObserver = new ResizeObserver(syncFabHeight);
+    fabResizeObserver.observe(bar);
+  }
   syncHelpBarUnderOverlays();
 }

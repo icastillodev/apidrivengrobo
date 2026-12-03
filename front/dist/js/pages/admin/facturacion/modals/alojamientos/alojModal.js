@@ -5,7 +5,7 @@
 import { API } from '../../../../../api.js';
 import { hideLoader, showLoader } from '../../../../../components/LoaderComponent.js';
 import { formatBillingMoney, getBillingDateLocale, htmlAlojCobroBadge } from '../../billingLocale.js';
-import { renderBillingTotalUndo } from '../billingTotalUndo.js?v=20261203-undo';
+import { billingTotalInputAttrs, renderBillingTotalSave, renderBillingTotalDraftHint, renderBillingTotalUndo } from '../billingTotalUndo.js?v=20261203-save';
 
 function bmTpl(str, map) {
     if (!str) return '';
@@ -168,9 +168,7 @@ function renderGestionCobros(historiaId, detalle, t) {
     const { dias, total, totalpago: pagado, debe, id_pagador: idPagador, solo_lectura: soloLectura } = detalle;
     const decimales = Number(detalle.decimales) || 0;
     const paso = 10 ** -decimales;
-    const hintAuto = escapeAloj(t.hint_total_auto_save || '');
-    const hintBtn = escapeAloj(t.hint_guardar_total_btn || '');
-    const totalInputAttrs = soloLectura ? 'readonly' : `data-billing-total-orig="${total.toFixed(2)}" step="0.01" min="0" inputmode="decimal" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}" onblur="window.billingPersistTotalBlur('ALOJ',${historiaId},'mdl-aloj-total')" title="${hintAuto}"`;
+    const totalInputAttrs = billingTotalInputAttrs(total, soloLectura ? 'readonly' : '');
     const puedePagar = debe >= paso && idPagador > 0;
     const puedeDevolver = pagado >= paso && idPagador > 0;
     const tf = window.txt?.facturacion || {};
@@ -185,10 +183,10 @@ function renderGestionCobros(historiaId, detalle, t) {
         <label for="mdl-aloj-total" class="form-label fw-bold text-primary small uppercase">${t.aloj_lbl_costo_total_pagar || 'Costo Total a Pagar'}</label>
         <div class="input-group input-group-lg">
             <span class="input-group-text">$</span>
-            <input type="number" id="mdl-aloj-total" class="form-control fw-bold text-primary fs-4" value="${total.toFixed(2)}" ${totalInputAttrs}>
-            ${soloLectura ? '' : `<button class="btn btn-primary" type="button" onclick="window.toggleEditTotalAloj(${historiaId})" title="${hintBtn}" aria-label="${hintBtn}"><i class="bi bi-pencil-fill"></i></button>`}
+            <input type="number" id="mdl-aloj-total" class="form-control fw-bold text-primary fs-4" value="${total.toFixed(2)}" aria-describedby="mdl-aloj-total-draft" ${totalInputAttrs}>
+            ${soloLectura ? '' : renderBillingTotalSave('ALOJ', historiaId, 'mdl-aloj-total')}
         </div>
-        ${soloLectura ? '' : renderBillingTotalUndo(detalle.total_undo, 'ALOJ', historiaId)}
+        ${soloLectura ? '' : renderBillingTotalDraftHint('mdl-aloj-total') + renderBillingTotalUndo(detalle.total_undo, 'ALOJ', historiaId)}
     </div>
     <div class="p-3 border rounded bg-white shadow-sm">
         <div class="d-flex justify-content-between align-items-center">

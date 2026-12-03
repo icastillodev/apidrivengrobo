@@ -1992,8 +1992,6 @@ export const es = {
             billing_fijar_invalido: "Indique un total numérico válido (≥ 0).",
             billing_fijar_aloj_no_encontrado: "No se encontró alojamiento para esa historia en esta institución.",
             billing_fijar_error_generico: "No se pudo guardar el total. Intente de nuevo o contacte a soporte.",
-            hint_total_auto_save: "Cambie el importe; al salir del campo o con Enter se guarda solo.",
-            hint_guardar_total_btn: "Guardar el costo total ahora (igual que al salir del campo).",
             lbl_saldo_disponible_uc: "SALDO DISPONIBLE",
             lbl_costo_total_uc: "COSTO TOTAL",
             lbl_pagado_line: "PAGADO:",

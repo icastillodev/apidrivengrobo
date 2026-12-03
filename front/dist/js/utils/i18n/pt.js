@@ -1981,8 +1981,6 @@ alojamientos: {
             billing_fijar_invalido: "Indique um total numérico válido (≥ 0).",
             billing_fijar_aloj_no_encontrado: "Não foi encontrada hospedagem para essa história nesta instituição.",
             billing_fijar_error_generico: "Não foi possível salvar o total. Tente novamente ou contate o suporte.",
-            hint_total_auto_save: "Altere o valor; ao sair do campo ou com Enter ele grava sozinho.",
-            hint_guardar_total_btn: "Gravar o custo total agora (igual a sair do campo).",
             lbl_saldo_disponible_uc: "SALDO DISPONÍVEL",
             lbl_costo_total_uc: "CUSTO TOTAL",
             lbl_pagado_line: "PAGO:",

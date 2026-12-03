@@ -6,7 +6,7 @@ import {
   isCapacitacionFabHidden,
   setCapacitacionFabHidden,
   refreshCapacitacionHelpFab,
-} from './CapacitacionHelpFab.js?v=20260703';
+} from './CapacitacionHelpFab.js?v=20261203-save';
 import { clearRouteTourSeen } from '../utils/capacitacionTourPrefs.js';
 
 const MENU_ID = 'gecko-cap-page-help-popover';

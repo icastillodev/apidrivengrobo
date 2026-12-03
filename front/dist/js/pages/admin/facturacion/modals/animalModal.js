@@ -5,7 +5,7 @@
 import { API } from '../../../../api.js';
 import { hideLoader, showLoader } from '../../../../components/LoaderComponent.js';
 import { formatBillingMoney, billingPdfFormularioIdDisplay, billingPdfMarcaExentoLarga } from '../billingLocale.js';
-import { renderBillingTotalUndo } from './billingTotalUndo.js?v=20261203-undo';
+import { billingTotalInputAttrs, renderBillingTotalSave, renderBillingTotalDraftHint, renderBillingTotalUndo } from './billingTotalUndo.js?v=20261203-save';
 
 export const openAnimalModal = async (idformA) => {
     try {
@@ -30,11 +30,7 @@ export const openAnimalModal = async (idformA) => {
 
         const derAni = d.es_facturacion_derivada === true || d.es_facturacion_derivada == 1 || d.es_facturacion_derivada === '1';
         const blockTotalAni = !!d.solo_lectura || (d.is_exento == 1) || derAni;
-        const hintAutoSave = String(t.hint_total_auto_save || '').replace(/"/g, '&quot;');
-        const hintGuardarBtn = String(t.hint_guardar_total_btn || '').replace(/"/g, '&quot;');
-        const totalInputAttrs = blockTotalAni
-            ? 'readonly disabled step="0.01" min="0" inputmode="decimal"'
-            : `data-billing-total-orig="${total.toFixed(2)}" step="0.01" min="0" inputmode="decimal" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}" onblur="window.billingPersistTotalBlur('ANIMAL',${idformA},'mdl-ani-total')" title="${hintAutoSave}"`;
+        const totalInputAttrs = billingTotalInputAttrs(total, blockTotalAni ? 'disabled' : '');
 
         // --- LÓGICA DE BADGES DE ESTADO Y BENEFICIOS ---
         let badgesHTML = '';
@@ -162,12 +158,10 @@ export const openAnimalModal = async (idformA) => {
                                     <label class="form-label fw-bold text-primary small uppercase">Costo Total del Formulario</label>
                                     <div class="input-group input-group-lg">
                                         <span class="input-group-text bg-white border-end-0 fw-bold text-muted">$</span>
-                                        <input type="number" id="mdl-ani-total" class="form-control border-start-0 fw-bold text-primary fs-4" value="${total.toFixed(2)}" ${totalInputAttrs}>
-                                        <button class="btn btn-primary" type="button" ${blockTotalAni ? 'disabled' : ''} onclick="window.toggleEditTotal(${idformA})" title="${hintGuardarBtn}">
-                                            <i class="bi bi-pencil-fill"></i>
-                                        </button>
+                                        <input type="number" id="mdl-ani-total" class="form-control border-start-0 fw-bold text-primary fs-4" value="${total.toFixed(2)}" aria-describedby="mdl-ani-total-draft" ${totalInputAttrs}>
+                                        ${blockTotalAni ? '' : renderBillingTotalSave('ANIMAL', idformA, 'mdl-ani-total')}
                                     </div>
-                                    ${blockTotalAni ? '' : renderBillingTotalUndo(d.total_undo, 'ANIMAL', idformA)}
+                                    ${blockTotalAni ? '' : renderBillingTotalDraftHint('mdl-ani-total') + renderBillingTotalUndo(d.total_undo, 'ANIMAL', idformA)}
                                 </div>
 
                                 <div class="p-4 border rounded bg-white shadow-sm">
