@@ -5,6 +5,7 @@
 import { API } from '../../../../api.js';
 import { hideLoader, showLoader } from '../../../../components/LoaderComponent.js';
 import { formatBillingMoney, billingPdfFormularioIdDisplay, billingPdfMarcaExentoLarga } from '../billingLocale.js';
+import { renderBillingTotalUndo } from './billingTotalUndo.js?v=20261203-undo';
 
 export const openReactiveModal = async (idformA) => {
     try {
@@ -31,7 +32,7 @@ export const openReactiveModal = async (idformA) => {
         const debe = Math.max(0, total - pagado);
 
         const derRea = d.es_facturacion_derivada === true || d.es_facturacion_derivada == 1 || d.es_facturacion_derivada === '1';
-        const blockTotalRea = (d.is_exento == 1) || derRea;
+        const blockTotalRea = !!d.solo_lectura || (d.is_exento == 1) || derRea;
         const hintAutoSaveRea = String(t.hint_total_auto_save || '').replace(/"/g, '&quot;');
         const hintGuardarBtnRea = String(t.hint_guardar_total_btn || '').replace(/"/g, '&quot;');
         const totalInputAttrsRea = blockTotalRea
@@ -138,6 +139,7 @@ export const openReactiveModal = async (idformA) => {
                                         <input type="number" id="mdl-rea-total" class="form-control fw-bold text-primary fs-4" value="${total.toFixed(2)}" ${totalInputAttrsRea}>
                                         <button class="btn btn-primary" type="button" ${blockTotalRea ? 'disabled' : ''} onclick="window.toggleEditTotalRea(${idformA})" title="${hintGuardarBtnRea}"><i class="bi bi-pencil-fill"></i></button>
                                     </div>
+                                    ${blockTotalRea ? '' : renderBillingTotalUndo(d.total_undo, 'REACTIVO', idformA)}
                                 </div>
 
                                 <div class="p-3 border rounded bg-white shadow-sm">

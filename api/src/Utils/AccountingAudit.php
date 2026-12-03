@@ -40,7 +40,7 @@ final class AccountingAudit
 
     public static function change(
         PDO $db, int $institution, ?int $actor, string $operation, string $referenceType, int $reference,
-        string $concept, $before, $after, ?int $affected = null, array $details = []
+        string $concept, $before, $after, ?int $affected = null, array $details = [], ?array $totalUndo = null
     ): void {
         // A normal request can update its calculated estimate without becoming a financial adjustment.
         // An affected account or someone passed by the caller must never become the author.
@@ -57,14 +57,23 @@ final class AccountingAudit
         }
         $before = self::money($before);
         $after = self::money($after);
-        if ($before === $after && !$details) {
+        if ($before === $after && !$details && $totalUndo === null) {
             return;
         }
-        $json = json_encode([
+        $movement = [
             'operation' => $operation, 'reference_type' => $referenceType, 'reference' => $reference,
             'concept' => $concept, 'before' => $before, 'after' => $after,
             'affected' => $affected, 'details' => $details, 'actor_role' => (int) $session['role'],
-        ], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+        ];
+        if ($totalUndo !== null) {
+            // Internal restoration data is not projected by AccountingMovementReader.
+            $movement['total_undo'] = $totalUndo;
+        }
+        $json = json_encode($movement, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+        if ($totalUndo !== null && strlen($json) > 65535) {
+            // Do not save a price that would overflow bitacora.detalle (TEXT).
+            throw new \RuntimeException('billing_undo_snapshot_too_large');
+        }
         $stmt = $db->prepare('INSERT INTO bitacora (id_usuario, accion, tabla_afectada, detalle, fecha_hora)
                              VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)');
         $stmt->execute([$actor, self::ACTION, self::NAMESPACE . $institution, $json]);

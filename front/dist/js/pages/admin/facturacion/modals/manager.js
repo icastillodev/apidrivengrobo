@@ -4,10 +4,11 @@
  */
 import { API } from '../../../../api.js';
 import { hideLoader, showLoader } from '../../../../components/LoaderComponent.js'; 
-import { openAnimalModal } from './animalModal.js';
-import { openAlojModal } from './alojamientos/alojModal.js?v=20261126-abonos';
-import { openReactiveModal } from './reactiveModal.js';
-import { openInsumoModal } from './insumoModal.js';
+import { openAnimalModal } from './animalModal.js?v=20261203-undo';
+import { openAlojModal } from './alojamientos/alojModal.js?v=20261203-undo';
+import { openReactiveModal } from './reactiveModal.js?v=20261203-undo';
+import { openInsumoModal } from './insumoModal.js?v=20261203-undo';
+import { billingTotalTarget, totalUndoCopy } from './billingTotalUndo.js?v=20261203-undo';
 import { formatBillingMoney, pdfColsPrecioDebePagoTotal, billingPdfFormularioIdDisplay, billingPdfMarcaExentoLarga, billingInsumoMontoTotalCobrable, billingPdfFormularioTaxonomia } from '../billingLocale.js';
 
 const txBM = () => window.txt?.facturacion?.billing_modal || {};
@@ -56,6 +57,8 @@ function bmTxt(tx, key, fallbackEn) {
 function bmErrFijarPrecio(res) {
     const tx = txBM();
     const code = res && res.error_code ? String(res.error_code) : '';
+    if (code === 'billing_undo_unavailable') return totalUndoCopy().unavailable;
+    if (code === 'billing_undo_snapshot_too_large') return totalUndoCopy().large;
     if (code && tx[code]) return tx[code];
     if (res && res.message && String(res.message).trim() !== '') return String(res.message);
     return tx.billing_fijar_error_generico || 'Error';
@@ -63,6 +66,15 @@ function bmErrFijarPrecio(res) {
 
 /** Evita doble POST si blur y otro evento coinciden. */
 let billingPersistTotalBusy = false;
+
+async function refreshBillingTotal(kind, id, modal) {
+    if (modal?.isConnected && modal.classList.contains('show')) {
+        await window.abrirEdicionFina(kind, id);
+    }
+    if (typeof window.recargarGrillaActiva === 'function') {
+        await window.recargarGrillaActiva();
+    }
+}
 
 /**
  * Guarda el total del modal (animal / reactivo / insumo / aloj) si cambió respecto a `data-billing-total-orig`.
@@ -87,29 +99,15 @@ async function billingPersistTotalFromField(kind, id, inputId, skipIfUnchanged) 
     }
     if (skipIfUnchanged && Number.isFinite(orig) && Math.abs(nuevo - orig) < 0.009) return;
 
-    let endpoint;
-    /** @type {Record<string, unknown>} */
-    let body;
-    if (kind === 'ANIMAL') {
-        endpoint = '/billing/update-animal';
-        body = { id, total: nuevo };
-    } else if (kind === 'REACTIVO') {
-        endpoint = '/billing/update-reactive';
-        body = { id, total: nuevo };
-    } else if (kind === 'INSUMO') {
-        endpoint = '/billing/update-insumo';
-        body = { id, total: nuevo };
-    } else if (kind === 'ALOJ') {
-        endpoint = '/billing/update-alojamiento-precio';
-        body = { historia: id, total: nuevo };
-    } else {
-        return;
-    }
+    const target = billingTotalTarget(kind, id);
+    if (!target) return;
+    const modal = inp.closest('.modal');
 
     billingPersistTotalBusy = true;
     showLoader();
+    let saved = false;
     try {
-        const res = await API.request(endpoint, 'POST', body);
+        const res = await API.request(target.endpoint, 'POST', { ...target.record, total: nuevo });
         if (res.status !== 'success') {
             if (window.Swal) {
                 await Swal.fire(window.txt?.generales?.error || 'Error', bmErrFijarPrecio(res), 'error');
@@ -117,17 +115,15 @@ async function billingPersistTotalFromField(kind, id, inputId, skipIfUnchanged) 
             if (Number.isFinite(orig)) inp.value = orig.toFixed(2);
             return;
         }
+        saved = true;
         inp.dataset.billingTotalOrig = nuevo.toFixed(2);
-        if (kind === 'ALOJ' && inp.isConnected && document.getElementById('modalAlojamiento')?.classList.contains('show')) {
-            await openAlojModal(id);
-        }
-        if (typeof window.recargarGrillaActiva === 'function') {
-            await window.recargarGrillaActiva();
-        }
+        await refreshBillingTotal(kind, id, modal);
     } catch (e) {
         console.error(e);
-        if (window.Swal) Swal.fire(window.txt?.generales?.error || 'Error', txPayFail(), 'error');
-        if (Number.isFinite(orig)) inp.value = orig.toFixed(2);
+        if (!saved) {
+            if (window.Swal) Swal.fire(window.txt?.generales?.error || 'Error', totalUndoCopy().error, 'error');
+            if (Number.isFinite(orig)) inp.value = orig.toFixed(2);
+        }
     } finally {
         billingPersistTotalBusy = false;
         hideLoader();
@@ -138,6 +134,45 @@ async function billingPersistTotalFromField(kind, id, inputId, skipIfUnchanged) 
 window.billingPersistTotalBlur = async (kind, id, inputId) => {
     await billingPersistTotalFromField(kind, id, inputId, true);
 };
+
+document.addEventListener('click', async (event) => {
+    const button = event.target instanceof Element ? event.target.closest('[data-total-undo-change]') : null;
+    const modal = button?.closest('#modal-container .modal');
+    if (!modal || button.disabled || billingPersistTotalBusy) return;
+    const { totalUndoKind: kind, totalUndoId: id, totalUndoChange } = button.dataset;
+    const target = billingTotalTarget(kind, id);
+    const change = Number(totalUndoChange);
+    if (!target || !Number.isSafeInteger(change) || change < 1) return;
+    const status = window.txt?.generales || {};
+    const copy = totalUndoCopy();
+    button.disabled = true;
+    billingPersistTotalBusy = true;
+    showLoader();
+    let reverted = false;
+    try {
+        const res = await API.request(target.endpoint, 'POST', { ...target.record, undo_change_id: change });
+        if (res.status !== 'success') {
+            const unavailable = res.error_code === 'billing_undo_unavailable';
+            if (unavailable) button.closest('[data-billing-total-undo]')?.remove();
+            if (window.Swal) await Swal.fire(status.error || 'Error', bmErrFijarPrecio(res), 'warning');
+            if (unavailable) await refreshBillingTotal(kind, Number(id), modal);
+            return;
+        }
+        reverted = true;
+        button.closest('[data-billing-total-undo]')?.remove();
+        await refreshBillingTotal(kind, Number(id), modal);
+    } catch (e) {
+        console.error(e);
+        if (!reverted && window.Swal) Swal.fire(status.error || 'Error', copy.error, 'error');
+    } finally {
+        button.disabled = false;
+        billingPersistTotalBusy = false;
+        hideLoader();
+    }
+    if (reverted && window.Swal) {
+        Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: copy.restored, showConfirmButton: false, timer: 2200 });
+    }
+});
 
 /**
  * Función Inteligente para Recargar la Vista Actual
@@ -156,17 +191,13 @@ window.recargarGrillaActiva = async (restoreOpts) => {
 window.abrirEdicionFina = (tipo, id) => {
     switch (tipo) {
         case 'ANIMAL':
-            openAnimalModal(id);
-            break;
+            return openAnimalModal(id);
         case 'ALOJ':
-            openAlojModal(id);
-            break;
+            return openAlojModal(id);
         case 'REACTIVO':
-            openReactiveModal(id);
-            break;
+            return openReactiveModal(id);
         case 'INSUMO':
-            openInsumoModal(id);
-            break;
+            return openInsumoModal(id);
     }
 };
 

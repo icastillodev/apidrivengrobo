@@ -5,6 +5,8 @@ use App\Models\Billing\BillingModel;
 use App\Models\Billing\BillingAuditReader;
 use App\Models\Billing\AccountingMovementReader;
 use App\Services\Billing\AlojamientoPaymentService;
+use App\Services\Billing\BillingTotalUndoService;
+use App\Utils\AuthenticationException;
 use App\Utils\Auditoria;
 use App\Utils\AccountingAudit;
 use App\Utils\BackblazeB2;
@@ -1074,7 +1076,7 @@ class BillingController {
                 $this->jsonResponse('error', 'El registro ' . $id . ' no existe en el sistema.');
                 return;
             }
-            $this->jsonResponse('success', $data);
+            $this->jsonResponse('success', $this->withTotalUndo('ANIMAL', (int) $id, $sesion, $data));
         } catch (\Exception $e) { $this->jsonResponse('error', 'Error interno: ' . $e->getMessage()); }
     }
 
@@ -1083,7 +1085,7 @@ class BillingController {
             $sesion = Auditoria::getDatosSesion();
             $data = $this->model->getReactiveDetailById($id, $sesion['instId']);
             if (!$data) return $this->jsonResponse('error', 'No se encontró el reactivo solicitado.');
-            return $this->jsonResponse('success', $data);
+            return $this->jsonResponse('success', $this->withTotalUndo('REACTIVO', (int) $id, $sesion, $data));
         } catch (\Exception $e) { return $this->jsonResponse('error', 'Error interno: ' . $e->getMessage()); }
     }
 
@@ -1092,7 +1094,7 @@ class BillingController {
             $sesion = Auditoria::getDatosSesion();
             $data = $this->model->getInsumoDetailById($id, $sesion['instId']);
             if (!$data) return $this->jsonResponse('error', 'No se encontraron datos para el insumo #' . $id);
-            return $this->jsonResponse('success', $data);
+            return $this->jsonResponse('success', $this->withTotalUndo('INSUMO', (int) $id, $sesion, $data));
         } catch (\Exception $e) { return $this->jsonResponse('error', 'Error en el servidor: ' . $e->getMessage()); }
     }
 
@@ -1127,9 +1129,7 @@ class BillingController {
             $this->assertAlojamientoBillingStaff($sesion);
             $service = new AlojamientoPaymentService($this->db, $this->model);
             $data = $service->getDetalle((int) $id, (int) $sesion['instId']);
-            $data['solo_lectura'] = (int) $sesion['role'] === self::ROLE_CONTADOR;
-            header('Cache-Control: private, no-store');
-            return $this->jsonResponse('success', $data);
+            return $this->jsonResponse('success', $this->withTotalUndo('ALOJ', (int) $id, $sesion, $data));
         } catch (\Exception $e) {
             return $this->jsonResponse('error', $e->getMessage());
         }
@@ -1160,103 +1160,85 @@ class BillingController {
         }
     }
 
-    /**
-     * Fija el total a cobrar (suma cuentaapagar) repartiendo proporcionalmente entre tramos de la misma historia.
-     * POST JSON: { historia, total }
-     */
     public function updateAlojamientoPrecio() {
-        $f = $this->getRequestData();
-        if (!isset($f['historia'], $f['total'])) {
-            return $this->jsonResponse('error', ['code' => 'billing_fijar_invalido', 'message' => 'billing_fijar_invalido']);
-        }
-        try {
-            $sesion = Auditoria::getDatosSesion();
-            $this->assertAlojamientoBillingStaff($sesion);
-            $this->assertBillingWritable($sesion);
-            $this->model->updateAlojamientoCuentaTotalPorHistoria(
-                (int) $f['historia'],
-                (float) $f['total'],
-                (int) $sesion['instId'],
-                (int) $sesion['userId']
-            );
-
-            return $this->jsonResponse('success', ['ok' => true]);
-        } catch (\InvalidArgumentException $e) {
-            return $this->jsonResponse('error', ['code' => $e->getMessage(), 'message' => $e->getMessage()]);
-        } catch (\RuntimeException $e) {
-            return $this->jsonResponse('error', ['code' => $e->getMessage(), 'message' => $e->getMessage()]);
-        } catch (\Exception $e) {
-            return $this->jsonResponse('error', ['code' => 'billing_fijar_error_generico', 'message' => $e->getMessage()]);
-        }
+        return $this->saveOrUndoBillingTotal('ALOJ', 'historia');
     }
 
-    /**
-     * Fija precioformulario (animales vivos).
-     * POST JSON: { id: idformA, total }
-     */
     public function updateAnimal() {
-        return $this->updateFormularioPrecioTotalAction();
+        return $this->saveOrUndoBillingTotal('ANIMAL', 'id');
     }
 
-    /**
-     * Fija precioformulario (reactivos / mismo esquema que animales).
-     * POST JSON: { id: idformA, total }
-     */
     public function updateReactive() {
-        return $this->updateFormularioPrecioTotalAction();
+        return $this->saveOrUndoBillingTotal('REACTIVO', 'id');
     }
 
-    /**
-     * Fija preciototal del pedido de insumos y reparte PrecioMomentoInsumo en líneas.
-     * POST JSON: { id: idformA, total }
-     */
     public function updateInsumo() {
-        $f = $this->getRequestData();
-        if (!isset($f['id'], $f['total'])) {
-            return $this->jsonResponse('error', ['code' => 'billing_fijar_invalido', 'message' => 'billing_fijar_invalido']);
-        }
-        try {
-            $sesion = Auditoria::getDatosSesion();
-            $this->assertBillingWritable($sesion);
-            $this->model->updateInsumoPedidoPrecioTotal(
-                (int) $f['id'],
-                (float) $f['total'],
-                (int) $sesion['instId'],
-                (int) $sesion['userId']
-            );
-
-            return $this->jsonResponse('success', ['ok' => true]);
-        } catch (\InvalidArgumentException $e) {
-            return $this->jsonResponse('error', ['code' => $e->getMessage(), 'message' => $e->getMessage()]);
-        } catch (\RuntimeException $e) {
-            return $this->jsonResponse('error', ['code' => $e->getMessage(), 'message' => $e->getMessage()]);
-        } catch (\Exception $e) {
-            return $this->jsonResponse('error', ['code' => 'billing_fijar_error_generico', 'message' => $e->getMessage()]);
-        }
+        return $this->saveOrUndoBillingTotal('INSUMO', 'id');
     }
 
-    private function updateFormularioPrecioTotalAction() {
-        $f = $this->getRequestData();
-        if (!isset($f['id'], $f['total'])) {
-            return $this->jsonResponse('error', ['code' => 'billing_fijar_invalido', 'message' => 'billing_fijar_invalido']);
-        }
-        try {
-            $sesion = Auditoria::getDatosSesion();
-            $this->assertBillingWritable($sesion);
-            $this->model->updateFormularioPrecioTotal(
-                (int) $f['id'],
-                (float) $f['total'],
-                (int) $sesion['instId'],
-                (int) $sesion['userId']
-            );
+    private function canEditBillingTotal(array $session): bool
+    {
+        return AccountingAudit::canWrite($session) && (int) ($session['instId'] ?? 0) > 0;
+    }
 
+    private function withTotalUndo(string $kind, int $id, array $session, array $data): array
+    {
+        header('Cache-Control: private, no-store');
+        $data['solo_lectura'] = !$this->canEditBillingTotal($session);
+        if (!$data['solo_lectura'] && (int) ($data['es_facturacion_derivada'] ?? 0) !== 1
+            && (int) ($data['is_exento'] ?? $data['exento'] ?? 0) !== 1) {
+            try {
+                $service = new BillingTotalUndoService($this->db, $this->model);
+                $data['total_undo'] = $service->availability($kind, (int) $session['instId'], $id, (int) $session['userId']);
+            } catch (\Throwable $e) {
+                // If checking the undo fails, the existing detail can still be read.
+                error_log('GROBO billing undo availability: ' . get_class($e));
+            }
+        }
+        return $data;
+    }
+
+    private function saveOrUndoBillingTotal(string $kind, string $idField)
+    {
+        try {
+            $session = Auditoria::getDatosSesion();
+            if (!$this->canEditBillingTotal($session)) {
+                http_response_code(403);
+                return $this->jsonResponse('error', ['code' => 'billing_fijar_sin_permiso', 'message' => 'Sin permiso para cambiar el total.']);
+            }
+            $data = $this->getRequestData();
+            $id = filter_var($data[$idField] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+            $undo = is_array($data) && array_key_exists('undo_change_id', $data);
+            $changeId = filter_var($data['undo_change_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+            $amount = $data['total'] ?? null;
+            if (!$id || ($undo ? (!$changeId || array_key_exists('total', $data)) : !is_numeric($amount))) {
+                throw new \InvalidArgumentException('billing_fijar_invalido');
+            }
+            $service = new BillingTotalUndoService($this->db, $this->model);
+            $inst = (int) $session['instId'];
+            $actor = (int) $session['userId'];
+            if ($undo) {
+                $service->revert($kind, $inst, $id, $actor, $changeId);
+            } else {
+                $service->save($kind, $inst, $id, $actor, (float) $amount);
+            }
             return $this->jsonResponse('success', ['ok' => true]);
-        } catch (\InvalidArgumentException $e) {
-            return $this->jsonResponse('error', ['code' => $e->getMessage(), 'message' => $e->getMessage()]);
-        } catch (\RuntimeException $e) {
-            return $this->jsonResponse('error', ['code' => $e->getMessage(), 'message' => $e->getMessage()]);
-        } catch (\Exception $e) {
-            return $this->jsonResponse('error', ['code' => 'billing_fijar_error_generico', 'message' => $e->getMessage()]);
+        } catch (AuthenticationException $e) {
+            http_response_code(401);
+            return $this->jsonResponse('error', 'Sesión expirada o credencial de seguridad inválida.');
+        } catch (\Throwable $e) {
+            $code = $e->getMessage();
+            if ($code === 'billing_undo_unavailable') {
+                http_response_code(409);
+            } elseif (!in_array($code, [
+                'billing_fijar_invalido', 'billing_fijar_exento', 'billing_fijar_menor_pagado',
+                'billing_fijar_sin_permiso', 'billing_fijar_aloj_no_encontrado', 'billing_fijar_form_no_encontrado',
+                'billing_fijar_derivada', 'billing_fijar_destino_derivacion', 'billing_undo_snapshot_too_large',
+            ], true)) {
+                error_log('GROBO billing total: ' . get_class($e));
+                $code = 'billing_fijar_error_generico';
+            }
+            return $this->jsonResponse('error', ['code' => $code, 'message' => $code]);
         }
     }
 

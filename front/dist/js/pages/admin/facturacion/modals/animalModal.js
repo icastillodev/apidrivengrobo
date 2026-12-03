@@ -5,6 +5,7 @@
 import { API } from '../../../../api.js';
 import { hideLoader, showLoader } from '../../../../components/LoaderComponent.js';
 import { formatBillingMoney, billingPdfFormularioIdDisplay, billingPdfMarcaExentoLarga } from '../billingLocale.js';
+import { renderBillingTotalUndo } from './billingTotalUndo.js?v=20261203-undo';
 
 export const openAnimalModal = async (idformA) => {
     try {
@@ -28,7 +29,7 @@ export const openAnimalModal = async (idformA) => {
         const debe = Math.max(0, total - pagado);
 
         const derAni = d.es_facturacion_derivada === true || d.es_facturacion_derivada == 1 || d.es_facturacion_derivada === '1';
-        const blockTotalAni = (d.is_exento == 1) || derAni;
+        const blockTotalAni = !!d.solo_lectura || (d.is_exento == 1) || derAni;
         const hintAutoSave = String(t.hint_total_auto_save || '').replace(/"/g, '&quot;');
         const hintGuardarBtn = String(t.hint_guardar_total_btn || '').replace(/"/g, '&quot;');
         const totalInputAttrs = blockTotalAni
@@ -166,6 +167,7 @@ export const openAnimalModal = async (idformA) => {
                                             <i class="bi bi-pencil-fill"></i>
                                         </button>
                                     </div>
+                                    ${blockTotalAni ? '' : renderBillingTotalUndo(d.total_undo, 'ANIMAL', idformA)}
                                 </div>
 
                                 <div class="p-4 border rounded bg-white shadow-sm">

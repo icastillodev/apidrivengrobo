@@ -5,6 +5,7 @@
 import { API } from '../../../../../api.js';
 import { hideLoader, showLoader } from '../../../../../components/LoaderComponent.js';
 import { formatBillingMoney, getBillingDateLocale, htmlAlojCobroBadge } from '../../billingLocale.js';
+import { renderBillingTotalUndo } from '../billingTotalUndo.js?v=20261203-undo';
 
 function bmTpl(str, map) {
     if (!str) return '';
@@ -187,6 +188,7 @@ function renderGestionCobros(historiaId, detalle, t) {
             <input type="number" id="mdl-aloj-total" class="form-control fw-bold text-primary fs-4" value="${total.toFixed(2)}" ${totalInputAttrs}>
             ${soloLectura ? '' : `<button class="btn btn-primary" type="button" onclick="window.toggleEditTotalAloj(${historiaId})" title="${hintBtn}" aria-label="${hintBtn}"><i class="bi bi-pencil-fill"></i></button>`}
         </div>
+        ${soloLectura ? '' : renderBillingTotalUndo(detalle.total_undo, 'ALOJ', historiaId)}
     </div>
     <div class="p-3 border rounded bg-white shadow-sm">
         <div class="d-flex justify-content-between align-items-center">

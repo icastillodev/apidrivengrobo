@@ -36,7 +36,7 @@ import {
 } from './billingLocale.js?v=20261126-abonos';
 import './billingPayments.js';
 
-import './modals/manager.js?v=20261126-abonos' ;
+import './modals/manager.js?v=20261203-undo' ;
 import {
     fetchFiltrosAlcanceDerivacion,
     aplicarVisibilidadColumnaFacturacionDerivacion,

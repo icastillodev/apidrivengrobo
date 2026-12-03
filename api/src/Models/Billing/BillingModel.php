@@ -3784,7 +3784,7 @@ public function updateBalance($idUsr, $inst, $monto, $adminId, ?string $transfer
      *
      * @throws \InvalidArgumentException|\RuntimeException
      */
-    public function updateAlojamientoCuentaTotalPorHistoria(int $historia, float $nuevoTotal, int $instId, int $adminId): void {
+    public function updateAlojamientoCuentaTotalPorHistoria(int $historia, float $nuevoTotal, int $instId, int $adminId, ?callable $capture = null): void {
         $historia = (int) $historia;
         $nuevoTotal = round((float) $nuevoTotal, 2);
         $instId = (int) $instId;
@@ -3796,8 +3796,7 @@ public function updateBalance($idUsr, $inst, $monto, $adminId, ?string $transfer
             throw new \InvalidArgumentException('billing_fijar_invalido');
         }
 
-        $this->db->beginTransaction();
-        try {
+        AccountingAudit::transaction($this->db, function () use ($historia, $nuevoTotal, $instId, $adminId, $capture) {
             $sql = "SELECT a.IdAlojamiento, a.cuentaapagar, a.totalpago, a.fechavisado, a.hastafecha,
                            a.finalizado, a.CantidadCaja, a.PrecioCajaMomento, a.IdTipoAlojamiento
                     FROM alojamiento a
@@ -3869,14 +3868,14 @@ public function updateBalance($idUsr, $inst, $monto, $adminId, ?string $transfer
                 }
             }
             AccountingAudit::change($this->db, $instId, $adminId, 'CAMBIO_PRECIO', 'alojamiento',
-                $historia, 'Total del alojamiento', $before, $after, null, $details);
-            $this->db->commit();
-        } catch (\Exception $e) {
-            if ($this->db->inTransaction()) {
-                $this->db->rollBack();
-            }
-            throw $e;
-        }
+                $historia, 'Total del alojamiento', $before, $after, null, $details, $capture ? $capture() : null);
+        });
+    }
+
+    public function isLocalTotalRestorable(int $id, int $inst, bool $supply): bool
+    {
+        return !$this->findFacturacionDerivadaForForm($id, $inst)
+            && (!$supply || !$this->formInsumoEsDerivacionDestino($id, $inst));
     }
 
     private function auditHousingBillTotal(array $rows, int $instId, string $date, float $stored): float
@@ -3894,7 +3893,7 @@ public function updateBalance($idUsr, $inst, $monto, $adminId, ?string $transfer
      *
      * @throws \InvalidArgumentException|\RuntimeException
      */
-    public function updateFormularioPrecioTotal(int $idformA, float $nuevoTotal, int $instId, int $adminId): void {
+    public function updateFormularioPrecioTotal(int $idformA, float $nuevoTotal, int $instId, int $adminId, ?callable $capture = null): void {
         $idformA = (int) $idformA;
         $nuevoTotal = round((float) $nuevoTotal, 2);
         $instId = (int) $instId;
@@ -3926,8 +3925,7 @@ public function updateBalance($idUsr, $inst, $monto, $adminId, ?string $transfer
             throw new \RuntimeException('billing_fijar_derivada');
         }
 
-        $this->db->beginTransaction();
-        try {
+        AccountingAudit::transaction($this->db, function () use ($idformA, $nuevoTotal, $instId, $adminId, $capture) {
             $priceSql = 'SELECT totalpago, precioformulario AS price FROM precioformulario WHERE idformA = ?';
             $pfRow = AccountingAudit::snapshot($this->db, $priceSql, [$idformA], true);
             if ($nuevoTotal + 1e-6 < (float) ($pfRow['totalpago'] ?? 0)) {
@@ -3943,14 +3941,8 @@ public function updateBalance($idUsr, $inst, $monto, $adminId, ?string $transfer
             }
             $updated = AccountingAudit::snapshot($this->db, $priceSql, [$idformA]);
             AccountingAudit::change($this->db, $instId, $adminId, 'CAMBIO_PRECIO', 'pedido', $idformA,
-                'Total del pedido', $pfRow['price'] ?? null, $updated['price'] ?? null);
-            $this->db->commit();
-        } catch (\Exception $e) {
-            if ($this->db->inTransaction()) {
-                $this->db->rollBack();
-            }
-            throw $e;
-        }
+                'Total del pedido', $pfRow['price'] ?? null, $updated['price'] ?? null, null, [], $capture ? $capture() : null);
+        });
     }
 
     /**
@@ -3958,7 +3950,7 @@ public function updateBalance($idUsr, $inst, $monto, $adminId, ?string $transfer
      *
      * @throws \InvalidArgumentException|\RuntimeException
      */
-    public function updateInsumoPedidoPrecioTotal(int $idformA, float $nuevoTotal, int $instId, int $adminId): void {
+    public function updateInsumoPedidoPrecioTotal(int $idformA, float $nuevoTotal, int $instId, int $adminId, ?callable $capture = null): void {
         $idformA = (int) $idformA;
         $nuevoTotal = round((float) $nuevoTotal, 2);
         $instId = (int) $instId;
@@ -4013,8 +4005,8 @@ public function updateBalance($idUsr, $inst, $monto, $adminId, ?string $transfer
                 throw new \RuntimeException('billing_fijar_menor_pagado');
             }
             $idPif = (int) $hdr['idPrecioinsumosformulario'];
-            AccountingAudit::transaction($this->db, function () use ($idPif, $idformA, $instId, $adminId, $nuevoTotal) {
-                $this->updateInsumoTotalWithAudit($idPif, $idformA, $instId, $adminId, $nuevoTotal);
+            AccountingAudit::transaction($this->db, function () use ($idPif, $idformA, $instId, $adminId, $nuevoTotal, $capture) {
+                $this->updateInsumoTotalWithAudit($idPif, $idformA, $instId, $adminId, $nuevoTotal, null, $capture);
             });
 
             return;
@@ -4069,23 +4061,16 @@ public function updateBalance($idUsr, $inst, $monto, $adminId, ?string $transfer
             $newPu[$lastIdx] = round($lastTot / $cLast, 4);
         }
 
-        $this->db->beginTransaction();
-        try {
+        AccountingAudit::transaction($this->db, function () use ($idPif, $idformA, $instId, $adminId, $nuevoTotal, $lines, $newPu, $sumW, $capture) {
             $upd = $this->db->prepare('UPDATE forminsumo SET PrecioMomentoInsumo = ? WHERE IdForminsumo = ?');
             foreach ($lines as $i => $ln) {
                 $upd->execute([(float) $newPu[$i], (int) $ln['IdForminsumo']]);
             }
-            $this->updateInsumoTotalWithAudit($idPif, $idformA, $instId, $adminId, $nuevoTotal, $sumW);
-            $this->db->commit();
-        } catch (\Exception $e) {
-            if ($this->db->inTransaction()) {
-                $this->db->rollBack();
-            }
-            throw $e;
-        }
+            $this->updateInsumoTotalWithAudit($idPif, $idformA, $instId, $adminId, $nuevoTotal, $sumW, $capture);
+        });
     }
 
-    private function updateInsumoTotalWithAudit(int $idPif, int $form, int $inst, int $actor, float $total, ?float $previousLineTotal = null): void
+    private function updateInsumoTotalWithAudit(int $idPif, int $form, int $inst, int $actor, float $total, ?float $previousLineTotal = null, ?callable $capture = null): void
     {
         $sql = 'SELECT preciototal, totalpago FROM precioinsumosformulario WHERE idPrecioinsumosformulario = ?';
         $before = AccountingAudit::snapshot($this->db, $sql, [$idPif], true);
@@ -4095,7 +4080,8 @@ public function updateBalance($idUsr, $inst, $monto, $adminId, ?string $transfer
         $this->db->prepare('UPDATE precioinsumosformulario SET preciototal = ? WHERE idPrecioinsumosformulario = ?')
             ->execute([$total, $idPif]);
         AccountingAudit::change($this->db, $inst, $actor, 'CAMBIO_PRECIO', 'pedido', $form,
-            'Total del pedido de insumos', $before['preciototal'] ?? $previousLineTotal, AccountingAudit::value($this->db, $sql, [$idPif]));
+            'Total del pedido de insumos', $before['preciototal'] ?? $previousLineTotal,
+            AccountingAudit::value($this->db, $sql, [$idPif]), null, [], $capture ? $capture() : null);
     }
 
     private function tableExists($tableName) {
