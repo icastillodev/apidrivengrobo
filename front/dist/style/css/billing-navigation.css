@@ -26,6 +26,13 @@
 }
 .billing-center-hero .billing-page-toolbar { margin-top: 1.2rem; justify-content: flex-start; column-gap: 1.6rem; }
 .billing-section-toolbar { justify-content: flex-start; padding: .65rem 0; margin-bottom: 1rem; gap: 1.2rem; }
+.billing-report-heading, .billing-report-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .5rem;
+}
+.billing-report-heading { justify-content: space-between; gap: .75rem; }
 .billing-center-sections { margin-top: 1.5rem; }
 .billing-search-trigger { display: inline-flex; align-items: center; gap: .55rem; }
 .billing-card-grid { display: flex; flex-wrap: wrap; justify-content: center; gap: 1rem; }
@@ -96,6 +103,21 @@
 .billing-pending-button::before { content: ''; display: inline-block; width: .55rem; height: .55rem; border: 1px solid currentColor; border-radius: 50%; margin-inline-end: .48rem; }
 .billing-pending-button[aria-pressed="true"] { color: var(--bs-success-text-emphasis, #146c43); background: var(--bs-success-bg-subtle, #d1e7dd); border-color: var(--bs-success-border-subtle, #82b6a0); }
 .billing-pending-button[aria-pressed="true"]::before { background: currentColor; }
+.billing-pending-compact .billing-pending-button {
+    display: inline-flex;
+    align-items: center;
+    gap: .4rem;
+    font-weight: 700;
+}
+.billing-pending-compact .billing-pending-button::before { display: none; }
+.billing-pending-state {
+    padding: .05em .5em;
+    border-radius: 1em;
+    font-size: .8em;
+    background: var(--bs-tertiary-bg, #eef0f3);
+    color: var(--bs-secondary-color, #485360);
+}
+.billing-pending-button[aria-pressed="true"] .billing-pending-state { color: inherit; background: var(--bs-body-bg, #fff); }
 .billing-pending-meta { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem; min-height: 1.15em; color: var(--bs-secondary-color, #647080); }
 .billing-pending-note, .billing-pending-reset { font-size: .72rem; }
 .billing-pending-reset { background: transparent; padding: 0; color: inherit; border: 0; text-decoration: underline; }
@@ -133,11 +155,12 @@
 .billing-search-list { display: grid; gap: .32rem; list-style: none; padding: 0; margin: 0; }
 .billing-search-result { align-items: center; padding: .55rem .7rem; overflow-wrap: anywhere; }
 .billing-search-open { font-size: .8rem; }
-[data-billing-filter-hidden], .billing-result-search[hidden], .billing-search-dialog [hidden], .billing-pending [hidden] { display: none !important; }
+[data-billing-filter-hidden], .billing-result-filters[hidden], .billing-search-dialog [hidden], .billing-pending [hidden] { display: none !important; }
 @media (min-width: 1200px) {
     .billing-card-grid .card-billing-option { flex-basis: calc((100% - 4rem) / 5); }
 }
 @media (max-width: 767px) {
+    .billing-report-actions { width: 100%; }
     .billing-card-grid .card-billing-option { flex-basis: calc((100% - 1rem) / 2); }
 }
 @media (max-width: 520px) {

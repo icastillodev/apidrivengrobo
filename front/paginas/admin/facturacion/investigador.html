@@ -30,7 +30,7 @@
         import { NotificationManager } from '../../../dist/js/NotificationManager.js?v=20260703';
         import { checkUrlParamsAndOpen } from '../../../dist/js/components/UrlRouter.js';
         import { loadLanguage, translatePage } from '../../../dist/js/utils/i18n.js?v=20261126-abonos';
-        import { initBillingInvestigador } from '../../../dist/js/pages/admin/facturacion/investigador/billingInvestigador.js?v=20261203-tarjetas';
+        import { initBillingInvestigador } from '../../../dist/js/pages/admin/facturacion/investigador/billingInvestigador.js?v=20261203-acciones';
         
         showLoader();
         document.addEventListener('DOMContentLoaded', async () => {
@@ -56,7 +56,7 @@
         });
     </script>
     <link rel="stylesheet" href="../../../dist/style/css/responsive-polish.css?v=20261107a">
-    <link rel="stylesheet" href="../../../dist/style/css/billing-navigation.css?v=20261203-tarjetas">
+    <link rel="stylesheet" href="../../../dist/style/css/billing-navigation.css?v=20261203-acciones">
 </head>
 <body>
     <div class="container-fluid my-5 px-4 px-md-5">
@@ -83,16 +83,16 @@
             <div id="billing-category-tabs" class="mb-2"></div>
             <div id="billing-page-toolbar" class="billing-page-toolbar billing-section-toolbar"></div>
 
-            <div class="d-flex justify-content-between align-items-center mb-4">
+            <div class="billing-report-heading mb-4">
                 <div>
                     <h5 class="fw-bold m-0"><i class="bi bi-person-vcard text-primary me-2"></i><span data-i18n="facturacion.titulo_estado_cuenta_inv"></span></h5>
                     <p class="text-muted small mb-0" data-i18n="facturacion.subtitulo_estado_cuenta_inv"></p>
                 </div>
-                <div class="d-flex gap-2">
-                    <button type="button" id="billing-investigador-csv" class="btn btn-outline-success btn-sm fw-bold d-none">CSV</button>
+                <div id="billing-report-actions" class="billing-report-actions">
                     <button type="button" class="btn btn-outline-danger btn-sm px-3 fw-bold shadow-sm" onclick="window.downloadGlobalPDF()">
                         <i class="bi bi-file-earmark-pdf me-1"></i> <span data-i18n="facturacion.reporte_individual"></span>
                     </button>
+                    <button type="button" id="billing-investigador-csv" class="btn btn-outline-success btn-sm fw-bold d-none">CSV</button>
                     <button type="button" class="btn btn-outline-primary btn-sm px-3 fw-bold shadow-sm" onclick="window.abrirAyudaBilling()">
                         <i class="bi bi-question-circle me-1"></i> <span data-i18n="generales.ayuda">AYUDA</span>
                     </button>

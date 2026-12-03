@@ -16,7 +16,7 @@ import {
     getAmbitoInternoExternoFromDom,
     getFiltrosAlcanceDerivacionCached,
 } from '../billingDerivacionFiltros.js';
-import { initBillingPageHub, downloadBillingPersonCsv } from '../billingPersonHub.js?v=20261203-tarjetas';
+import { initBillingPageHub, downloadBillingPersonCsv } from '../billingPersonHub.js?v=20261203-acciones';
 
 /** Textos facturación (incl. `billing_depto`, `billing_investigador`) */
 function txF() {

@@ -78,6 +78,9 @@ const server = http.createServer((req, res) => {
             ] }] };
         } else if (route === '/billing/deptos-derivacion-origenes') {
             data = {};
+        } else if (route === '/billing/protocol-report') {
+            data = { info: { idprotA: 42, nprotA: 'P-2026', tituloA: 'Células', IdUsrA: 77 },
+                formularios: [], alojamientos: [], insumos: [], totales: {} };
         } else if (route === '/forms/derivation/targets') {
             data = [{ id: 83 }];
         } else if (route === '/billing/investigador-report') {
@@ -189,12 +192,23 @@ try {
         const [response] = await Promise.all([page.waitForNavigation({ waitUntil: 'domcontentloaded' }), link.click()]);
         assert.equal(response.status(), 200, key);
         await nav.locator('a[aria-current="page"][href="' + pretty(key) + '"]').waitFor();
+        const actions = page.locator('#billing-report-actions');
+        const quickToggle = actions.getByRole('button', { name: 'Solo pendientes de pago', exact: true });
+        await quickToggle.waitFor();
+        assert.equal(await quickToggle.locator('.billing-pending-state').textContent(), 'No');
+        if (key !== 'org') {
+            assert.equal(await actions.locator('.billing-pending-compact + button .bi-file-earmark-pdf').count(), 1);
+        }
+        if (key === 'depto') {
+            await page.setViewportSize({ width: 390, height: 820 });
+            const bounds = await actions.boundingBox();
+            assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 391, 'report actions fit on mobile');
+            await page.setViewportSize({ width: 1024, height: 800 });
+        }
         const panel = page.locator('#billing-quick-filters');
         const pending = panel.getByRole('button', { name: 'Solo pendientes de pago' });
-        await pending.waitFor();
-        assert.equal(await pending.getAttribute('aria-pressed'), 'false');
-        assert.equal(await panel.getByRole('searchbox').isVisible(), false, 'hide result search until there are rows');
-        const resultId = await pending.getAttribute('aria-controls');
+        assert.equal(await panel.isVisible(), false, 'hide the empty result toolbar');
+        const resultId = await quickToggle.getAttribute('aria-controls');
         assert.ok(await page.evaluate(id => document.getElementById('billing-quick-filters').compareDocumentPosition(document.getElementById(id)) & Node.DOCUMENT_POSITION_FOLLOWING, resultId));
         await page.evaluate(id => {
             const results = document.getElementById(id);
@@ -204,12 +218,15 @@ try {
         }, resultId);
         const paid = page.locator('#fixture-pending-rows').getByText('Liquidado');
         await panel.getByRole('searchbox').waitFor();
-        await pending.click();
+        await quickToggle.click();
+        assert.equal(await quickToggle.locator('.billing-pending-state').textContent(), 'Sí');
         assert.equal(await pending.getAttribute('aria-pressed'), 'true');
         await paid.waitFor({ state: 'hidden' });
         await page.locator('#fixture-pending-rows').getByText('Con deuda').waitFor();
-        await panel.getByRole('button', { name: 'Usar preferencia general' }).click();
+        await pending.click();
+        assert.equal(await quickToggle.locator('.billing-pending-state').textContent(), 'No');
         await paid.waitFor();
+        await panel.getByRole('button', { name: 'Usar preferencia general' }).click();
         const back = page.locator('a[data-billing-page="index"]');
         assert.equal(await back.getAttribute('href'), pretty('index'));
         await Promise.all([page.waitForURL(base + pretty('index'), { waitUntil: 'domcontentloaded' }), back.click()]);
@@ -220,6 +237,7 @@ try {
     assert.equal(await globalPending.getAttribute('aria-pressed'), 'true');
     await page.getByRole('button', { name: 'Buscar en Facturación' }).click();
     const search = page.locator('#billing-global-search');
+    assert.equal(await search.getByRole('button', { name: 'Solo pendientes de pago' }).getAttribute('aria-pressed'), 'true');
     const searchBox = search.getByRole('searchbox');
     await searchBox.fill('angela perez');
     const person = search.getByRole('link', { name: /Ángela Pérez/ });
@@ -251,6 +269,14 @@ try {
     await page.locator('#billing-results-org').getByText('Departamento liquidado').waitFor();
     await page.getByRole('button', { name: 'Usar preferencia general' }).click();
     await page.locator('#billing-results-org').getByText('Departamento liquidado').waitFor({ state: 'hidden' });
+
+    await open(pretty('protocolo') + '?idProt=42');
+    await page.locator('#protocolo-info-header').getByText('Células').waitFor();
+    const protocolPdf = page.locator('#billing-protocolo-pdf');
+    assert.equal(await protocolPdf.isEnabled(), true);
+    await page.evaluate(() => { window.downloadProtocoloPDF = () => { document.body.dataset.pdfClicked = 'yes'; }; });
+    await protocolPdf.click();
+    assert.equal(await page.locator('body').getAttribute('data-pdf-clicked'), 'yes');
 
     await open(pretty('index') + '?fixtureUserError=1');
     await page.getByRole('button', { name: 'Buscar en Facturación' }).click();
@@ -318,8 +344,8 @@ try {
     assert.equal(await grid.locator('tr').count(), 2);
     assert.equal(calls.filter(x => x.route === '/billing/audit-history').at(-1).params.get('page'), '2');
     assert.deepEqual(errors, []);
-    assert.ok(calls.every(x => x.method === 'GET' || ['/billing/investigador-report', '/billing/org-report'].includes(x.route)));
-    console.log('OK: tarjetas por sección en claro/oscuro y móvil, filtro pendiente en los cinco reportes, buscador, prefijo local e historial.');
+    assert.ok(calls.every(x => x.method === 'GET' || ['/billing/investigador-report', '/billing/org-report', '/billing/protocol-report'].includes(x.route)));
+    console.log('OK: tarjetas, filtro pendiente junto a PDF y sincronizado con búsqueda, cinco reportes, móvil, buscador e historial.');
 } finally {
     await browser.close();
     await new Promise(done => server.close(done));

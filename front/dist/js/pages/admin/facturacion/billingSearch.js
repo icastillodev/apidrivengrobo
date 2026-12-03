@@ -1,5 +1,5 @@
 import { API } from '../../../api.js';
-import { billingLanguage, normalizeBillingText as normalize, mountBillingPending } from './billingQuickFilters.js?v=20261203-tarjetas';
+import { billingLanguage, normalizeBillingText as normalize, mountBillingPending } from './billingQuickFilters.js?v=20261203-acciones';
 
 const copy = {
     es: { title: 'Buscar en Facturación', categories: 'Buscar en', all: 'Todas las secciones', query: 'Nombre, número de protocolo o ID', hint: 'Elegí un resultado para abrir su reporte.', loading: 'Cargando el buscador…', missed: 'No se pudieron cargar algunas secciones. Podés reintentar.', retry: 'Reintentar', empty: 'No hay coincidencias con esta búsqueda.', close: 'Cerrar', more: 'Mostrar más', open: 'Abrir reporte', section: 'Entrar por sección', center: 'Centro de Facturación', intro: 'Encontrá una cuenta o entrá a la sección que necesitás.' },

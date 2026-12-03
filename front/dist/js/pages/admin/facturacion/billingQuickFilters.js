@@ -6,6 +6,7 @@ const copy = {
 };
 export const billingLanguage = () => (document.documentElement.lang || 'es').toLowerCase().slice(0, 2);
 const labels = () => copy[billingLanguage()] || copy.es;
+const states = { es: ['No', 'Sí'], en: ['No', 'Yes'], pt: ['Não', 'Sim'] };
 export function normalizeBillingText(value) {
     return String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 }
@@ -31,14 +32,19 @@ function save(scope, value) {
 }
 export const billingPending = (scope = 'general') => (read(scope) ?? read('general')) === '1';
 
-export function mountBillingPending(container, scope = 'general') {
+export function mountBillingPending(container, scope = 'general', { compact = false, controls } = {}) {
     const l = labels();
     const box = document.createElement('div');
-    box.className = 'billing-pending';
+    box.className = compact ? 'billing-pending billing-pending-compact' : 'billing-pending';
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'btn btn-sm billing-pending-button';
     btn.textContent = l.pending;
+    if (controls) btn.setAttribute('aria-controls', controls);
+    const state = document.createElement('span');
+    state.className = 'billing-pending-state';
+    state.setAttribute('aria-hidden', 'true');
+    if (compact) btn.append(state);
     const reset = document.createElement('button');
     reset.type = 'button';
     reset.className = 'billing-pending-reset';
@@ -48,14 +54,17 @@ export function mountBillingPending(container, scope = 'general') {
     const meta = document.createElement('div');
     meta.className = 'billing-pending-meta';
     meta.append(note, reset);
-    if (scope !== 'general') btn.id = 'billing-quick-pending';
-    box.append(btn, meta);
-    container.append(box);
+    if (scope !== 'general') btn.id = compact ? 'billing-pending-action' : 'billing-quick-pending';
+    box.append(btn);
+    if (compact) container.prepend(box);
+    else { box.append(meta); container.append(box); }
     const render = () => {
+        const on = billingPending(scope);
         const local = scope !== 'general' && read(scope) !== null;
         note.textContent = scope === 'general' ? l.general : (local ? l.local : l.inherited);
         reset.hidden = !local;
-        btn.setAttribute('aria-pressed', String(billingPending(scope)));
+        btn.setAttribute('aria-pressed', String(on));
+        state.textContent = (states[billingLanguage()] || states.es)[Number(on)];
     };
     btn.addEventListener('click', () => save(scope, billingPending(scope) ? '0' : '1'));
     reset.addEventListener('click', () => { save(scope, null); btn.focus(); });
@@ -87,6 +96,7 @@ export function installBillingResultFilters(scope) {
     section.id = 'billing-quick-filters';
     section.className = 'billing-result-filters';
     section.setAttribute('aria-label', l.results);
+    section.hidden = true;
     const search = document.createElement('input');
     search.id = 'billing-quick-search';
     search.type = 'search';
@@ -98,13 +108,12 @@ export function installBillingResultFilters(scope) {
     counter.setAttribute('aria-live', 'polite');
     const resultTools = document.createElement('div');
     resultTools.className = 'billing-result-search';
-    resultTools.hidden = true;
     resultTools.append(search, counter);
-    mountBillingPending(section, scope);
     section.append(resultTools);
-    const anchor = document.querySelector('#dashboard-area, #dashboard-area-inst') || results;
-    anchor.before(section);
-    section.querySelector('#billing-quick-pending').setAttribute('aria-controls', results.id);
+    mountBillingPending(section, scope, { controls: results.id });
+    results.before(section);
+    const actions = document.getElementById('billing-report-actions');
+    if (actions) mountBillingPending(actions, scope, { compact: true, controls: results.id });
     const disabledByFilter = new WeakSet();
     let scheduled = false;
 
@@ -118,7 +127,7 @@ export function installBillingResultFilters(scope) {
         const rows = [...results.querySelectorAll('tbody > tr')].filter(row =>
             !row.classList.contains('d-none')
             && (row.hasAttribute('data-billing-due') || row.querySelector('input[type="checkbox"][data-monto]')));
-        resultTools.hidden = rows.length === 0;
+        section.hidden = rows.length === 0;
         const term = normalizeBillingText(search.value);
         const pendingOnly = billingPending(scope);
         let count = 0;

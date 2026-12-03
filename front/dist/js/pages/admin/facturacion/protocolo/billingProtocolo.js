@@ -45,7 +45,7 @@ import {
     getAmbitoInternoExternoFromDom,
     getFiltrosAlcanceDerivacionCached,
 } from '../billingDerivacionFiltros.js';
-import { initBillingPageHub } from '../billingPersonHub.js?v=20261203-tarjetas';
+import { initBillingPageHub } from '../billingPersonHub.js?v=20261203-acciones';
 
 window.currentReportData = null;
 window.protocolosCache = [];
@@ -277,6 +277,8 @@ function renderizarResultados(data) {
     const lblProt = tf.label_protocolo || 'Protocolo';
     
     dashboardArea.classList.remove('d-none');
+    const pdfButton = document.getElementById('billing-protocolo-pdf');
+    if (pdfButton) pdfButton.disabled = false;
     if(document.getElementById('empty-state')) document.getElementById('empty-state').classList.add('d-none');
 
     headerInfo.innerHTML = `
@@ -489,12 +491,10 @@ function getInsumosProtocoloTableHTML(insumos, idProt) {
 
 function getFooterHTML(data) {
     const p = data.info;
-    const bp = txBP();
     const bi = txBI();
     const tf = txF();
     return `
-        <div class="card-footer bg-white border-top py-3 d-flex justify-content-between align-items-center">
-            <button type="button" class="btn btn-outline-danger btn-sm fw-bold" onclick="window.downloadProtocoloPDF(${p.idprotA})">${bp.btn_pdf_ficha || 'PDF ficha'}</button>
+        <div class="card-footer bg-white border-top py-3 d-flex justify-content-end align-items-center">
             <div class="text-end">
                 <small class="text-muted d-block fw-bold uppercase" style="font-size: 9px;">${bi.seleccion_liquidar || 'Seleccionado para liquidar:'}</small>
                 <span class="fs-4 fw-bold text-primary" id="pago-seleccionado-${p.idprotA}">$ ${formatBillingMoney(0)}</span>
@@ -584,7 +584,7 @@ function getSelectedDateRangeLabelProt() {
 // =====================================
 // EXPORTADOR PDF
 // =====================================
-window.downloadProtocoloPDF = async (idProt) => {
+window.downloadProtocoloPDF = async () => {
     if (!window.currentReportData || !window.currentReportData.protocolos || window.currentReportData.protocolos.length === 0) {
         return Swal.fire(window.txt?.generales?.swal_aviso || 'Aviso', window.txt?.facturacion?.sin_datos_cargados || 'No hay datos cargados.', 'info');
     }

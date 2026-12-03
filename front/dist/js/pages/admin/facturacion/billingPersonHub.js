@@ -1,8 +1,8 @@
 /** Billing navigation, global account search, and individual CSV export. */
 import { API } from '../../../api.js';
 import { billingTipoExento, billingInsumoDebeCobrable } from './billingLocale.js';
-import { billingSearchLabels, mountBillingSearch } from './billingSearch.js?v=20261203-tarjetas';
-import { installBillingResultFilters, mountBillingPending } from './billingQuickFilters.js?v=20261203-tarjetas';
+import { billingSearchLabels, mountBillingSearch } from './billingSearch.js?v=20261203-acciones';
+import { installBillingResultFilters, mountBillingPending } from './billingQuickFilters.js?v=20261203-acciones';
 
 const txF = () => window.txt?.facturacion || {};
 const txH = () => txF().hub || {};
