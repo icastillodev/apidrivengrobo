@@ -1906,76 +1906,121 @@ public function updateBalance($idUsr, $inst, $monto, $adminId, ?string $transfer
         }
     }
 
-    public function procesarAjustePago($id, $monto, $accion, $adminId, $instId = null) {
-        $monto = round((float) $monto, 2);
-        if ($monto <= 0) {
-            throw new \InvalidArgumentException('Monto inválido.');
+    public function procesarAjustePago($id, $monto, $accion, $adminId, $instId = null): bool {
+        return $this->procesarAjustePedido((int) $id, (float) $monto, (string) $accion, (int) $adminId, (int) $instId, false);
+    }
+
+    public function procesarAjustePagoInsumo($idformA, $monto, $accion, $adminId, $instId = null): bool {
+        return $this->procesarAjustePedido((int) $idformA, (float) $monto, (string) $accion, (int) $adminId, (int) $instId, true);
+    }
+
+    /** El solicitante es el pagador únicamente si el pedido realmente no tiene protocolo. */
+    private function localOrderBillingAccount(int $id, int $inst): ?array {
+        $stmt = $this->db->prepare(
+            'SELECT DISTINCT CASE WHEN rf.idprotA IS NULL THEN f.IdUsrA ELSE p.IdUsrA END AS IdUsrCobro,
+                    COALESCE(tf.exento, 0) AS exento
+             FROM formularioe f
+             LEFT JOIN protformr rf ON rf.idformA = f.idformA AND rf.idprotA > 0
+             LEFT JOIN protocoloexpe p ON p.idprotA = rf.idprotA
+             LEFT JOIN tipoformularios tf ON tf.IdTipoFormulario = f.tipoA
+             WHERE f.idformA = ? AND f.IdInstitucion = ?
+             LIMIT 2'
+        );
+        $stmt->execute([$id, $inst]);
+        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        if ($rows === []) {
+            return null;
         }
-        if ($instId !== null && $this->tableExists('facturacion_formulario_derivado')) {
-            $ffd = $this->findFacturacionDerivadaForForm((int) $id, (int) $instId);
-            if ($ffd) {
-                return $this->procesarAjustePagoDerivada((int) $id, $monto, $accion, (int) $instId, (int) $adminId);
-            }
+        if (count($rows) !== 1 || (int) ($rows[0]['IdUsrCobro'] ?? 0) <= 0) {
+            throw new \RuntimeException('El pedido no tiene un titular de cobro definido. Revisá el protocolo antes de continuar.');
         }
+        return $rows[0];
+    }
+
+    private function procesarAjustePedido(int $id, float $monto, string $accion, int $admin, int $inst, bool $insumo): bool {
+        $monto = round($monto, 2);
+        if ($id <= 0 || $inst <= 0 || $admin <= 0 || !is_finite($monto) || $monto <= 0) {
+            throw new \InvalidArgumentException('Datos de pago inválidos.');
+        }
+        if ($accion !== 'PAGAR' && $accion !== 'QUITAR') {
+            throw new \InvalidArgumentException('Acción no válida.');
+        }
+        if ($this->findFacturacionDerivadaForForm($id, $inst)) {
+            return $this->procesarAjustePagoDerivada($id, $monto, $accion, $inst, $admin);
+        }
+
+        $table = $insumo ? 'precioinsumosformulario' : 'precioformulario';
+        $total = $insumo ? 'preciototal' : 'precioformulario';
+        $pago = $insumo ? 'PAGO_INS_INDIV' : 'PAGO_INDIVIDUAL';
+        $devolucion = $insumo ? 'DEVOLUCION_INS_INDIV' : 'DEVOLUCION';
+        $esPago = $accion === 'PAGAR';
+
+        $this->db->beginTransaction();
         try {
-            $this->db->beginTransaction();
-            $sql = 'SELECT f.IdUsrA, f.IdInstitucion FROM formularioe f WHERE f.idformA = ?';
-            $stmt = $this->db->prepare($sql);
-            $stmt->execute([$id]);
-            $data = $stmt->fetch(\PDO::FETCH_ASSOC);
-            if (!$data) {
-                throw new \RuntimeException('Formulario no encontrado.');
+            $account = $this->localOrderBillingAccount($id, $inst);
+            if (!$account) {
+                throw new \RuntimeException('El pedido no pertenece a esta institución.');
             }
-
-            if ($accion === 'PAGAR') {
-                $sqlPago = 'UPDATE precioformulario SET totalpago = totalpago + ? WHERE idformA = ?';
-                $tipoHist = 'PAGO_INDIVIDUAL';
-            } elseif ($accion === 'QUITAR') {
-                $sqlPago = 'UPDATE precioformulario SET totalpago = totalpago - ? WHERE idformA = ?';
-                $tipoHist = 'DEVOLUCION';
-            } else {
-                throw new \InvalidArgumentException('Acción no válida.');
+            if ($this->findFacturacionDerivadaSalienteForForm($id, $inst)) {
+                throw new \RuntimeException('Este pedido se liquida en la institución que recibió la derivación.');
             }
+            if ($esPago && (int) $account['exento'] === 1) {
+                throw new \RuntimeException('El pedido está exento de pago.');
+            }
+            $idUsr = (int) $account['IdUsrCobro'];
+            if ($monto !== round($monto, $this->getSaldoPrecision())) {
+                throw new \RuntimeException('La billetera no admite esa cantidad de decimales.');
+            }
+            // Lock wallet first, as in the bulk settlement path.
+            $wallet = $this->lockWalletBalances($idUsr, $inst);
+            if (count($wallet) > 1) {
+                throw new \RuntimeException('Hay más de una billetera para el mismo titular en esta institución.');
+            }
+            $price = $this->db->prepare("SELECT $total AS total, totalpago AS pagado FROM $table WHERE idformA = ? FOR UPDATE");
+            $price->execute([$id]);
+            $rows = $price->fetchAll(PDO::FETCH_ASSOC);
+            if (count($rows) !== 1) {
+                throw new \RuntimeException('El pedido no tiene un importe de cobro único registrado.');
+            }
+            $pagado = round((float) $rows[0]['pagado'], 2);
+            $debe = max(0.0, round((float) $rows[0]['total'] - $pagado, 2));
 
-            $this->db->prepare($sqlPago)->execute([$monto, $id]);
-
-            if ($accion === 'PAGAR') {
-                $stmtS = $this->db->prepare(
+            if ($esPago) {
+                if ($monto > $debe) {
+                    throw new \RuntimeException('El monto supera la deuda pendiente del pedido.');
+                }
+                if ($wallet === []) {
+                    throw new \RuntimeException('No hay billetera para el titular del cobro en esta institución.');
+                }
+                $debit = $this->db->prepare(
                     'UPDATE dinero SET SaldoDinero = SaldoDinero - ? WHERE IdUsrA = ? AND IdInstitucion = ? AND SaldoDinero >= ?'
                 );
-                $stmtS->execute([$monto, $data['IdUsrA'], $data['IdInstitucion'], $monto]);
-                if ($stmtS->rowCount() !== 1) {
-                    $chk = $this->db->prepare('SELECT 1 FROM dinero WHERE IdUsrA = ? AND IdInstitucion = ?');
-                    $chk->execute([$data['IdUsrA'], $data['IdInstitucion']]);
-                    if (!$chk->fetch()) {
-                        throw new \RuntimeException(
-                            'No hay billetera de saldo para el titular del formulario en esa institución.'
-                        );
-                    }
-                    throw new \RuntimeException('Saldo insuficiente en la billetera para registrar este pago.');
+                $debit->execute([$monto, $idUsr, $inst, $monto]);
+                if ($debit->rowCount() !== 1) {
+                    throw new \RuntimeException('Saldo insuficiente en la billetera del titular para registrar este pago.');
                 }
             } else {
-                $stmtS = $this->db->prepare(
-                    'UPDATE dinero SET SaldoDinero = SaldoDinero + ? WHERE IdUsrA = ? AND IdInstitucion = ?'
-                );
-                $stmtS->execute([$monto, $data['IdUsrA'], $data['IdInstitucion']]);
-                if ($stmtS->rowCount() === 0) {
+                if ($monto > $pagado) {
+                    throw new \RuntimeException('El monto supera el importe pagado del pedido.');
+                }
+                $this->assertRefundMatchesBillingAccount($id, $inst, $idUsr, $monto, $pago, $devolucion);
+                if ($wallet === []) {
                     $this->db->prepare('INSERT INTO dinero (IdUsrA, IdInstitucion, SaldoDinero) VALUES (?, ?, ?)')
-                        ->execute([$data['IdUsrA'], $data['IdInstitucion'], $monto]);
+                        ->execute([$idUsr, $inst, $monto]);
+                } else {
+                    $this->db->prepare('UPDATE dinero SET SaldoDinero = SaldoDinero + ? WHERE IdUsrA = ? AND IdInstitucion = ?')
+                        ->execute([$monto, $idUsr, $inst]);
                 }
             }
 
-            Auditoria::log($this->db, $tipoHist, 'precioformulario', "Ajuste $accion de $$monto en Formulario #$id");
-
-            $this->db->prepare(
-                'INSERT INTO historialpago (IdUsrAAdmin, Monto, IdUsrA, IdFormA, fecha, TipoHistorial, IdInstitucion)
-                                VALUES (?, ?, ?, ?, NOW(), ?, ?)'
-            )->execute([$adminId, $monto, $data['IdUsrA'], $id, $tipoHist, $data['IdInstitucion']]);
-
+            $nuevoPagado = round($pagado + ($esPago ? $monto : -$monto), 2);
+            $this->db->prepare("UPDATE $table SET totalpago = ? WHERE idformA = ?")->execute([$nuevoPagado, $id]);
+            $tipo = $esPago ? $pago : $devolucion;
+            $this->insertHistorialPagoStandard($admin, $monto, $idUsr, $id, $inst, $tipo);
+            Auditoria::logManual($this->db, $admin, $tipo, $table, "Ajuste $accion de $monto en Formulario #$id");
             $this->db->commit();
-
             return true;
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             if ($this->db->inTransaction()) {
                 $this->db->rollBack();
             }
@@ -1983,69 +2028,29 @@ public function updateBalance($idUsr, $inst, $monto, $adminId, ?string $transfer
         }
     }
 
-    /**
-     * Ajuste de pago insumos generales (precioinsumosformulario) o facturación derivada si aplica.
-     */
-    public function procesarAjustePagoInsumo($idformA, $monto, $accion, $adminId, $instId = null) {
-        $monto = round((float)$monto, 2);
-        if ($monto <= 0) {
-            return false;
-        }
-        if ($instId !== null && $this->tableExists('facturacion_formulario_derivado')) {
-            $ffd = $this->findFacturacionDerivadaForForm((int)$idformA, (int)$instId);
-            if ($ffd) {
-                return $this->procesarAjustePagoDerivada((int)$idformA, $monto, $accion, (int)$instId, (int)$adminId);
+    /** Un ajuste nuevo no debe trasladar a la billetera del titular un pago previo hecho desde otra. */
+    private function assertRefundMatchesBillingAccount(int $id, int $inst, int $idUsr, float $monto, string $pago, string $devolucion): void {
+        $stmt = $this->db->prepare(
+            "SELECT IdUsrA, SUM(CASE WHEN TipoHistorial = ? THEN -ABS(Monto) ELSE ABS(Monto) END) AS neto
+             FROM historialpago
+             WHERE IdInstitucion = ? AND IdFormA = ? AND TipoHistorial IN (?, ?, 'LIQUIDACION')
+             GROUP BY IdUsrA"
+        );
+        $stmt->execute([$devolucion, $inst, $id, $pago, $devolucion]);
+        $titular = 0.0;
+        $otroPago = false;
+        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $neto = round((float) $row['neto'], 2);
+            if ((int) $row['IdUsrA'] === $idUsr) {
+                $titular = $neto;
+            } elseif ($neto > 0) {
+                $otroPago = true;
             }
         }
-        try {
-            $this->db->beginTransaction();
-            $stmt = $this->db->prepare("SELECT f.IdUsrA, f.IdInstitucion FROM formularioe f WHERE f.idformA = ?");
-            $stmt->execute([(int)$idformA]);
-            $data = $stmt->fetch(\PDO::FETCH_ASSOC);
-            if (!$data) {
-                throw new \RuntimeException('Formulario no encontrado.');
-            }
-
-            if ($accion === 'PAGAR') {
-                $this->db->prepare('UPDATE precioinsumosformulario SET totalpago = totalpago + ? WHERE idformA = ?')->execute([$monto, (int)$idformA]);
-                $stmtS = $this->db->prepare(
-                    'UPDATE dinero SET SaldoDinero = SaldoDinero - ? WHERE IdUsrA = ? AND IdInstitucion = ? AND SaldoDinero >= ?'
-                );
-                $stmtS->execute([$monto, $data['IdUsrA'], $data['IdInstitucion'], $monto]);
-                if ($stmtS->rowCount() !== 1) {
-                    throw new \RuntimeException('Saldo insuficiente en la billetera.');
-                }
-                $tipoHist = 'PAGO_INS_INDIV';
-            } elseif ($accion === 'QUITAR') {
-                $this->db->prepare('UPDATE precioinsumosformulario SET totalpago = totalpago - ? WHERE idformA = ?')->execute([$monto, (int)$idformA]);
-                $stmtS = $this->db->prepare(
-                    'UPDATE dinero SET SaldoDinero = SaldoDinero + ? WHERE IdUsrA = ? AND IdInstitucion = ?'
-                );
-                $stmtS->execute([$monto, $data['IdUsrA'], $data['IdInstitucion']]);
-                if ($stmtS->rowCount() === 0) {
-                    $this->db->prepare('INSERT INTO dinero (IdUsrA, IdInstitucion, SaldoDinero) VALUES (?, ?, ?)')
-                        ->execute([$data['IdUsrA'], $data['IdInstitucion'], $monto]);
-                }
-                $tipoHist = 'DEVOLUCION_INS_INDIV';
-            } else {
-                throw new \InvalidArgumentException('Acción no válida.');
-            }
-
-            $this->db->prepare(
-                "INSERT INTO historialpago (IdUsrAAdmin, Monto, IdUsrA, IdFormA, fecha, TipoHistorial, IdInstitucion)
-                 VALUES (?, ?, ?, ?, NOW(), ?, ?)"
-            )->execute([$adminId, $monto, $data['IdUsrA'], (int)$idformA, $tipoHist, $data['IdInstitucion']]);
-
-            Auditoria::log($this->db, $tipoHist, 'precioinsumosformulario', "Ajuste insumo $accion form #$idformA: $monto");
-            $this->db->commit();
-
-            return true;
-        } catch (\Exception $e) {
-            $this->db->rollBack();
-            throw $e;
+        if ($otroPago && $monto > $titular) {
+            throw new \RuntimeException('Parte del pago original salió de otra billetera. Revisá el historial antes de devolver ese importe.');
         }
     }
-
 
     /** Lectura de una historia en la sede que presta el alojamiento, incluso con protocolo compartido. */
     public function getAlojamientoPaymentRows(int $historia, int $instId, bool $lock = false): array {
@@ -2220,10 +2225,14 @@ public function updateBalance($idUsr, $inst, $monto, $adminId, ?string $transfer
             $r['pagado'] = round((float) $r['pagado'], 2);
             $r['is_exento'] = ((int)($r['exento'] ?? 0) === 1);
             $r['debe'] = $r['is_exento'] ? 0.0 : max(0.0, round($r['total_item'] - $r['pagado'], 2));
+            $idForm = (int)$id;
             if ($instCobradora) {
                 $this->mergeFacturacionDerivadaIntoInsumoRow($r, (int)$instCobradora);
+                if (empty($r['es_facturacion_derivada'])) {
+                    $account = $this->localOrderBillingAccount($idForm, (int)$instCobradora);
+                    $r['saldoInv'] = $account ? $this->getSaldoByInvestigador((int) $account['IdUsrCobro'], (int)$instCobradora) : 0.0;
+                }
             }
-            $idForm = (int)$id;
             $r['lineas'] = $this->fetchInsumoLineItemsForForm($idForm);
             $deriv = (int)($r['es_facturacion_derivada'] ?? 0) === 1;
             $instForPerm = (int)($instCobradora ?? 0);
