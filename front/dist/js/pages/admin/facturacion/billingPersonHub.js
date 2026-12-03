@@ -15,18 +15,18 @@ function esc(s) {
         .replace(/"/g, '&quot;');
 }
 
-const CATEGORY_PATHS = {
-    index: 'index.html',
-    depto: 'depto.html',
-    org: 'org.html',
-    investigador: 'investigador.html',
-    protocolo: 'protocolo.html',
-    institucion: 'institucion.html',
-};
+const CATEGORIES = new Set(['index', 'depto', 'org', 'investigador', 'protocolo', 'institucion']);
+const appRoot = new URL('../../../../../', import.meta.url);
+const prettyAdmin = new URL('admin/', appRoot);
 
-function billingBasePath() {
-    const isLocal = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-    return isLocal ? '/URBE-API-DRIVEN/front/paginas/admin/facturacion/' : '/admin/facturacion/';
+/** /admin apunta a rutas sin extensión. Los archivos .html viven bajo /paginas. */
+export function billingPageHref(category, query) {
+    const page = CATEGORIES.has(category) ? category : 'index';
+    const pretty = window.location.pathname.startsWith(prettyAdmin.pathname);
+    const path = pretty ? `admin/facturacion/${page}` : `paginas/admin/facturacion/${page}.html`;
+    const url = new URL(path, appRoot);
+    if (query) url.search = new URLSearchParams(query).toString();
+    return url.pathname + url.search;
 }
 
 export function mountBillingCategoryTabs(container, activeKey) {
@@ -40,17 +40,17 @@ export function mountBillingCategoryTabs(container, activeKey) {
         { key: 'protocolo', label: txF().por_protocolo || 'Protocolo', icon: 'bi-file-earmark-medical' },
     ];
     const instCol = document.getElementById('billing-card-institucion-col');
-    if (instCol && !instCol.classList.contains('d-none')) {
+    if (activeKey === 'institucion' || (instCol && !instCol.classList.contains('d-none'))) {
         tabs.push({ key: 'institucion', label: txF().por_institucion || 'Institución', icon: 'bi-buildings-fill' });
     }
-    const base = billingBasePath();
     container.innerHTML = `
-        <ul class="nav nav-pills flex-wrap gap-1 mb-0" role="tablist">
+        <ul class="nav nav-pills flex-wrap gap-1 mb-0">
             ${tabs.map((t) => {
-                const active = t.key === activeKey ? ' active' : '';
-                const href = t.key === activeKey ? '#' : `${base}${CATEGORY_PATHS[t.key] || 'index.html'}`;
-                return `<li class="nav-item" role="presentation">
-                    <a class="nav-link fw-bold small text-uppercase${active}" href="${href}" style="font-size:10px;letter-spacing:.5px;">
+                const isActive = t.key === activeKey;
+                return `<li class="nav-item">
+                    <a class="nav-link fw-bold small text-uppercase${isActive ? ' active' : ''}"
+                        href="${esc(billingPageHref(t.key))}"${isActive ? ' aria-current="page"' : ''}
+                        style="font-size:10px;letter-spacing:.5px;">
                         <i class="bi ${t.icon} me-1"></i>${esc(t.label)}
                     </a>
                 </li>`;
@@ -76,8 +76,8 @@ export async function mountBillingPersonHub(mountEl, opts = {}) {
             <div class="row g-2 align-items-end">
                 <div class="col-lg-4 col-md-5">
                     <label class="form-label small fw-bold text-muted mb-1">${esc(h.lbl_investigador || 'Investigador')}</label>
-                    <input type="search" id="billing-hub-inv-filter" class="form-control form-control-sm mb-1" placeholder="${esc(h.ph_filtrar || '')}">
-                    <select id="billing-hub-inv-select" class="form-select form-select-sm border-primary">
+                    <input type="search" id="billing-hub-inv-filter" class="form-control form-control-sm mb-1" placeholder="${esc(h.ph_filtrar || '')}" disabled>
+                    <select id="billing-hub-inv-select" class="form-select form-select-sm border-primary" disabled>
                         <option value="">${esc(h.opt_sel || '--')}</option>
                     </select>
                 </div>
@@ -89,7 +89,7 @@ export async function mountBillingPersonHub(mountEl, opts = {}) {
                     </select>
                 </div>
                 <div class="col-lg-2 col-md-3">
-                    <button type="button" id="billing-hub-btn-search" class="btn btn-success btn-sm fw-bold w-100">
+                    <button type="button" id="billing-hub-btn-search" class="btn btn-success btn-sm fw-bold w-100" disabled>
                         <i class="bi bi-search me-1"></i>${esc(h.btn_buscar || 'Buscar')}
                     </button>
                 </div>
@@ -102,46 +102,63 @@ export async function mountBillingPersonHub(mountEl, opts = {}) {
                     </a>
                 </div>
             </div>
+            <div id="billing-hub-person-status" class="small mt-2" role="status"></div>
             <div id="billing-hub-results" class="mt-3"></div>
         </div>`;
 
-    const instId = localStorage.getItem('instId') || '1';
+    const personStatus = mountEl.querySelector('#billing-hub-person-status');
+    personStatus.textContent = window.txt?.generales?.msg_cargando || 'Cargando investigadores…';
     let investigators = [];
+    let listFailed = false;
     try {
-        const res = await API.request(`/users/list-investigators?inst=${instId}`);
-        if (res.status === 'success' && Array.isArray(res.data)) {
+        // La API toma la institución de la sesión, no del filtro del navegador.
+        const res = await API.request('/users/list-investigators');
+        if (res?.status === 'success' && Array.isArray(res.data)) {
             investigators = res.data;
+        } else {
+            listFailed = true;
         }
     } catch (e) {
+        listFailed = true;
         console.warn('billingPersonHub investigators', e);
     }
 
     const sel = mountEl.querySelector('#billing-hub-inv-select');
     const filterInp = mountEl.querySelector('#billing-hub-inv-filter');
+    const btn = mountEl.querySelector('#billing-hub-btn-search');
+    sel.disabled = filterInp.disabled = btn.disabled = investigators.length === 0;
+    personStatus.textContent = listFailed
+        ? (h.error_investigadores || 'No se pudo cargar la lista de investigadores. Recargá la página para reintentar.')
+        : (investigators.length ? '' : (h.sin_investigadores || 'No hay investigadores disponibles para esta institución.'));
+    personStatus.classList.toggle('text-danger', listFailed);
+    personStatus.classList.toggle('d-none', personStatus.textContent === '');
+    const normalize = (value) => String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
     const renderOpts = (list) => {
+        const selected = sel.value;
         const ph = h.opt_sel || '--';
         sel.innerHTML = `<option value="">${esc(ph)}</option>` + list.map((u) => {
             const label = `${u.ApellidoA || ''}, ${u.NombreA || ''} (ID ${u.IdUsrA})`;
-            return `<option value="${u.IdUsrA}">${esc(label)}</option>`;
+            return `<option value="${esc(u.IdUsrA)}">${esc(label)}</option>`;
         }).join('');
+        if (list.some(u => String(u.IdUsrA) === selected)) sel.value = selected;
     };
     renderOpts(investigators);
 
     filterInp?.addEventListener('input', () => {
-        const q = (filterInp.value || '').trim().toLowerCase();
+        const q = normalize(filterInp.value);
         if (!q) {
             renderOpts(investigators);
             return;
         }
         renderOpts(investigators.filter((u) => {
-            const nom = `${u.ApellidoA || ''} ${u.NombreA || ''}`.toLowerCase();
-            return nom.includes(q) || String(u.IdUsrA).includes(q);
+            const ap = normalize(u.ApellidoA);
+            const nom = normalize(u.NombreA);
+            return `${ap} ${nom}`.includes(q) || `${nom} ${ap}`.includes(q) || String(u.IdUsrA).includes(q);
         }));
     });
 
     const resultsEl = mountEl.querySelector('#billing-hub-results');
     const linkFull = mountEl.querySelector('#billing-hub-link-full');
-    const btn = mountEl.querySelector('#billing-hub-btn-search');
     const exportBtn = mountEl.querySelector('#billing-hub-export');
     let lastReports = [];
     let lastIdUsr = 0;
@@ -163,9 +180,8 @@ export async function mountBillingPersonHub(mountEl, opts = {}) {
             opts.onInvestigatorPick(idUsr);
         }
 
-        const baseFact = billingBasePath();
         if (linkFull) {
-            linkFull.href = `${baseFact}investigador.html?idUsr=${encodeURIComponent(idUsr)}&all=1`;
+            linkFull.href = billingPageHref('investigador', { idUsr, all: 1 });
             linkFull.classList.remove('d-none');
         }
 
@@ -229,7 +245,7 @@ export async function mountBillingPersonHub(mountEl, opts = {}) {
     const urlUsr = params.get('idUsr') || params.get('hubIdUsr');
     if (urlUsr && sel) {
         sel.value = urlUsr;
-        setTimeout(() => runSearch(), 200);
+        if (sel.value) void runSearch();
     }
 }
 
@@ -358,6 +374,9 @@ function renderReportSplitPanel(data, sectionTitle) {
 export async function initBillingPageHub(activeCategory, opts = {}) {
     const tabsEl = document.getElementById('billing-category-tabs');
     const hubEl = document.getElementById('billing-person-hub-mount');
+    document.querySelectorAll('a[data-billing-page]').forEach(link => {
+        link.href = billingPageHref(link.dataset.billingPage);
+    });
     mountBillingCategoryTabs(tabsEl, activeCategory);
     if (hubEl) {
         await mountBillingPersonHub(hubEl, opts);

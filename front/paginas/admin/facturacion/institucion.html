@@ -33,7 +33,7 @@
         import { NotificationManager } from '../../../dist/js/NotificationManager.js?v=20260703';
         import { checkUrlParamsAndOpen } from '../../../dist/js/components/UrlRouter.js';
         import { loadLanguage, translatePage } from '../../../dist/js/utils/i18n.js?v=20260703';
-        import { initBillingInstitucion } from '../../../dist/js/pages/admin/facturacion/billingInstitucion.js';
+        import { initBillingInstitucion } from '../../../dist/js/pages/admin/facturacion/billingInstitucion.js?v=20261203-rutas';
 
         showLoader();
         document.addEventListener('DOMContentLoaded', async () => {
@@ -74,7 +74,7 @@
             </nav>
 
             <div class="mb-3">
-                <a href="index" class="btn btn-sm btn-light border fw-bold text-secondary shadow-sm px-3" style="font-size: 11px;">
+                <a href="../../../paginas/admin/facturacion/index.html" data-billing-page="index" class="btn btn-sm btn-light border fw-bold text-secondary shadow-sm px-3" style="font-size: 11px;">
                     <i class="bi bi-arrow-left-circle-fill me-1"></i> <span data-i18n="facturacion.volver_seleccion"></span>
                 </a>
             </div>

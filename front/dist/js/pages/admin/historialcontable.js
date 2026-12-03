@@ -1,7 +1,7 @@
 import { API } from '../../api.js';
 import { showLoader, hideLoader } from '../../components/LoaderComponent.js';
 import { debounce } from '../../utils/debounce.js';
-import { fetchBillingPersonSummary } from './facturacion/billingPersonHub.js';
+import { billingPageHref, fetchBillingPersonSummary } from './facturacion/billingPersonHub.js?v=20261203-rutas';
 import { formatBillingMoney } from './facturacion/billingLocale.js';
 
 export const HistorialState = {
@@ -37,6 +37,12 @@ function escapeHtml(s) {
         .replace(/"/g, '&quot;');
 }
 
+function auditSearchText(column) {
+    const raw = document.getElementById('search-input')?.value?.trim() || '';
+    const reference = /^#\s*(\d+)$/.exec(raw);
+    return reference && (column === 'all' || column === 'Ref') ? reference[1] : raw;
+}
+
 function auditQueryParams(page=HistorialState.currentPage, includePaging=true) {
     const p = new URLSearchParams();
     if (includePaging) {
@@ -46,7 +52,7 @@ function auditQueryParams(page=HistorialState.currentPage, includePaging=true) {
     }
     const type=document.getElementById('filter-type')?.value||'all';
     const column=document.getElementById('filter-column')?.value||'all';
-    const search=document.getElementById('search-input')?.value?.trim()||'';
+    const search=auditSearchText(column);
     if(type!=='all')p.set('type',type);
     if(column!=='all')p.set('column',column);
     if(search)p.set('search',search);
@@ -197,9 +203,8 @@ async function loadData({preservePage=false}={}) {
 }
 
 async function loadInvestigatorsList() {
-    const instId = localStorage.getItem('instId') || 1;
     try {
-        const res = await API.request(`/users/list-investigators?inst=${instId}`);
+        const res = await API.request('/users/list-investigators');
         if (res.status === 'success' && Array.isArray(res.data)) {
             investigadoresHistorialCache = res.data;
         } else {
@@ -252,7 +257,7 @@ function renderInvestigatorsPanel() {
             </div>
             <div class="d-flex flex-wrap gap-1">
                 <button type="button" class="btn btn-success btn-sm fw-bold btn-inv-filter" data-id="${Number(u.IdUsrA) || 0}">${escapeHtml(lblHist)}</button>
-                <a class="btn btn-outline-primary btn-sm fw-bold" href="facturacion/investigador.html?idUsr=${encodeURIComponent(Number(u.IdUsrA) || 0)}">${escapeHtml(lblFact)}</a>
+                <a class="btn btn-outline-primary btn-sm fw-bold" href="${escapeHtml(billingPageHref('investigador', { idUsr: Number(u.IdUsrA) || 0 }))}">${escapeHtml(lblFact)}</a>
             </div>
         `;
         container.appendChild(item);
@@ -330,13 +335,13 @@ function renderPersonSummaryBar() {
                 <span class="badge bg-danger me-1">${lblDebe}: $ ${formatBillingMoney(s.debe)}</span>
                 <span class="badge bg-success">${lblPag}: $ ${formatBillingMoney(s.pagado)}</span>
             </span>
-            <a class="btn btn-outline-primary btn-sm fw-bold" href="facturacion/investigador.html?idUsr=${encodeURIComponent(HistorialState.filterIdUsr)}&all=1">${escapeHtml(h.btn_abrir_facturacion || 'Estado de cuenta')}</a>
+            <a class="btn btn-outline-primary btn-sm fw-bold" href="${escapeHtml(billingPageHref('investigador', { idUsr: HistorialState.filterIdUsr, all: 1 }))}">${escapeHtml(h.btn_abrir_facturacion || 'Estado de cuenta')}</a>
         </div>`;
 }
 
 function filterData() {
-    const text = document.getElementById('search-input').value.toLowerCase();
     const column = document.getElementById('filter-column').value;
+    const text = auditSearchText(column).toLowerCase();
     const type = document.getElementById('filter-type').value;
     if (HistorialState.serverMode) {
         HistorialState.currentPage=1;

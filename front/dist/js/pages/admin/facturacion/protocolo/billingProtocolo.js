@@ -45,7 +45,7 @@ import {
     getAmbitoInternoExternoFromDom,
     getFiltrosAlcanceDerivacionCached,
 } from '../billingDerivacionFiltros.js';
-import { initBillingPageHub } from '../billingPersonHub.js';
+import { initBillingPageHub } from '../billingPersonHub.js?v=20261203-rutas';
 
 window.currentReportData = null;
 window.protocolosCache = [];

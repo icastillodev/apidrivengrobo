@@ -8,7 +8,7 @@ import {
     getFacturacionDerivacionSeleccionFromDom as getFacturacionDerivacionSeleccionOrg,
     getFiltrosAlcanceDerivacionCached,
 } from './billingDerivacionFiltros.js';
-import { initBillingPageHub } from './billingPersonHub.js';
+import { billingPageHref, initBillingPageHub } from './billingPersonHub.js?v=20261203-rutas';
 
 let orgBillingReportLoadedOk = false;
 /** @type {{ organizaciones: unknown[], opts: { desde: string, hasta: string, chkAni: boolean, chkAlo: boolean, chkIns: boolean, facturacionDerivacion?: string } } | null} */
@@ -154,8 +154,6 @@ function renderResultadosOrg(organizaciones, opts) {
 }
 
 function getDeptoReportLink(deptoId, opts) {
-    const isLocal = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-    const base = isLocal ? '/URBE-API-DRIVEN/front/admin/facturacion/depto' : '/admin/facturacion/depto';
     const params = new URLSearchParams();
     if (opts.desde) params.set('desde', opts.desde);
     if (opts.hasta) params.set('hasta', opts.hasta);
@@ -163,8 +161,7 @@ function getDeptoReportLink(deptoId, opts) {
     if (opts.facturacionDerivacion && opts.facturacionDerivacion !== 'todos') {
         params.set('facturacionDerivacion', opts.facturacionDerivacion);
     }
-    const q = params.toString();
-    return q ? `${base}?${q}` : base;
+    return billingPageHref('depto', params);
 }
 
 function escapeHtml(s) {

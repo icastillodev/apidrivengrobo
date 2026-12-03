@@ -44,7 +44,7 @@ import {
     getAmbitoInternoExternoFromDom,
     getFiltrosAlcanceDerivacionCached,
 } from './billingDerivacionFiltros.js';
-import { initBillingPageHub } from './billingPersonHub.js';
+import { initBillingPageHub } from './billingPersonHub.js?v=20261203-rutas';
 
 /** Textos facturación (incl. `billing_depto` — lote i18n ES/EN/PT) */
 function txF() {

@@ -15,7 +15,7 @@ import {
 import './billingPayments.js';
 import './modals/manager.js';
 import { setBillingResultsLoadingInline } from './billingResultsLoading.js';
-import { initBillingPageHub } from './billingPersonHub.js';
+import { initBillingPageHub } from './billingPersonHub.js?v=20261203-rutas';
 
 let currentReportDataInst = null;
 /** Solo se pintan N tarjetas por institución a la vez; los saldos se piden solo para esa página. */

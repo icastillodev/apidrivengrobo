@@ -1,4 +1,4 @@
-import { initBillingPageHub } from './billingPersonHub.js?v=20261102';
+import { initBillingPageHub } from './billingPersonHub.js?v=20261203-rutas';
 
 export async function initBillingHubIndex() {
     await initBillingPageHub('index', {
