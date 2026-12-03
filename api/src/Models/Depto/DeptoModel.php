@@ -13,9 +13,9 @@ class DeptoModel {
 
     public function getAllByInstitution($instId) {
         $sql = "SELECT d.iddeptoA, d.NombreDeptoA, d.externodepto,
-                o.NombreOrganismoSimple, o.externoorganismo
+                o.IdOrganismo AS idOrganismo, o.NombreOrganismoSimple, o.externoorganismo
                 FROM departamentoe d 
-                LEFT JOIN organismoe o ON d.organismopertenece = o.IdOrganismo 
+                LEFT JOIN organismoe o ON d.organismopertenece = o.IdOrganismo AND o.IdInstitucion = d.IdInstitucion
                 WHERE d.IdInstitucion = ? 
                 ORDER BY d.NombreDeptoA ASC";
         $stmt = $this->db->prepare($sql);

@@ -45,7 +45,7 @@ import {
     getAmbitoInternoExternoFromDom,
     getFiltrosAlcanceDerivacionCached,
 } from '../billingDerivacionFiltros.js';
-import { initBillingPageHub } from '../billingPersonHub.js?v=20261203-rutas';
+import { initBillingPageHub } from '../billingPersonHub.js?v=20261203-centro';
 
 window.currentReportData = null;
 window.protocolosCache = [];
@@ -145,12 +145,19 @@ export async function initBillingProtocolo() {
                 renderizarOpciones(listaProtocolosBaseFiltrada());
             });
         }
-        await initBillingPageHub('protocolo', {
-            getDateRange: () => ({
-                desde: document.getElementById('f-desde')?.value || '',
-                hasta: document.getElementById('f-hasta')?.value || '',
-            }),
-        });
+        await initBillingPageHub('protocolo');
+        const requested = new URLSearchParams(location.search).get('idProt');
+        if (requested) {
+            const protocol = (window.protocolosCacheFull || []).find(p => String(p.idprotA) === requested);
+            const select = document.getElementById('sel-protocolo');
+            if (protocol && select) {
+                if (![...select.options].some(option => option.value === requested)) {
+                    select.add(new Option([protocol.nprotA, protocol.tituloA].filter(Boolean).join(' · '), requested));
+                }
+                select.value = requested;
+                await window.cargarFacturacionProtocolo();
+            }
+        }
     } catch (e) { console.error(e); } finally { hideLoader(); }
 }
 

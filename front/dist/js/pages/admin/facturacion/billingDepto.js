@@ -44,7 +44,7 @@ import {
     getAmbitoInternoExternoFromDom,
     getFiltrosAlcanceDerivacionCached,
 } from './billingDerivacionFiltros.js';
-import { initBillingPageHub } from './billingPersonHub.js?v=20261203-rutas';
+import { initBillingPageHub } from './billingPersonHub.js?v=20261203-centro';
 
 /** Textos facturación (incl. `billing_depto` — lote i18n ES/EN/PT) */
 function txF() {
@@ -197,14 +197,8 @@ export async function initBillingDepto() {
         if (selDeptoInit && typeof window.invalidateDeptoSaldoHistorialPanelsCache === 'function') {
             selDeptoInit.addEventListener('change', () => window.invalidateDeptoSaldoHistorialPanelsCache());
         }
+        await initBillingPageHub('depto');
         aplicarParamsUrlDepto();
-        renderDeptoOptions();
-        await initBillingPageHub('depto', {
-            getDateRange: () => ({
-                desde: document.getElementById('f-desde')?.value || '',
-                hasta: document.getElementById('f-hasta')?.value || '',
-            }),
-        });
     } catch (error) { console.error("Error en init:", error); } finally { hideLoader(); }
 }
 
@@ -221,13 +215,6 @@ function aplicarParamsUrlDepto() {
         const el = document.getElementById('f-hasta');
         if (el) el.value = hasta;
     }
-    if (deptoId) {
-        const sel = document.getElementById('sel-depto');
-        if (sel) {
-            sel.value = deptoId;
-            if (desde && hasta && sel.value === deptoId) setTimeout(() => window.cargarFacturacionDepto && window.cargarFacturacionDepto(), 300);
-        }
-    }
     const fd = params.get('facturacionDerivacion');
     if (fd) {
         const selFd = document.getElementById('sel-facturacion-derivacion');
@@ -235,6 +222,16 @@ function aplicarParamsUrlDepto() {
         if (selFd && ['todos', 'derivados', 'institucionales'].includes(fd) && (fd === 'todos' || (fa && fa.tieneDerivadosPendientes))) {
             selFd.value = fd;
         }
+    }
+    renderDeptoOptions();
+    const selected = deptoId && (deptosRaw || []).find(d => String(d.iddeptoA) === deptoId);
+    const select = document.getElementById('sel-depto');
+    if (selected && select) {
+        if (![...select.options].some(option => option.value === deptoId)) {
+            select.add(new Option(selected.NombreDeptoA, deptoId));
+        }
+        select.value = deptoId;
+        setTimeout(() => window.cargarFacturacionDepto?.(), 0);
     }
 }
 

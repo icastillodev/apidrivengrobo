@@ -1,14 +1,14 @@
 /**
  * QR de POE y filtros de facturación con Chrome, sin cuentas ni datos reales.
  */
-import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
 import {fileURLToPath} from 'node:url';
 import {createRequire} from 'node:module';
 const req=createRequire(import.meta.url);
-const {chromium}=req(path.join(os.tmpdir(),'grobo-ux-audit','node_modules','playwright-core'));
+const bundled=process.env.CODEX_PRIMARY_RUNTIME_NODE_MODULES;
+const {chromium}=req(bundled?path.join(bundled,'playwright-core'):'playwright-core');
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const front=path.join(root,'front');
 const prefix='/URBE-API-DRIVEN/front/';
@@ -28,7 +28,7 @@ const server=http.createServer((request,response)=>{
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 const port=server.address().port;
 const base='http://127.0.0.1:'+port+prefix;
-const browser=await chromium.launch({headless:true,executablePath:'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+const browser=await chromium.launch({headless:true,executablePath:process.env.GROBO_TEST_CHROMIUM || (process.platform==='win32' ? 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe' : '/usr/bin/chromium'),
  args:['--no-first-run','--disable-extensions']});
 let passed=0,failed=0;
 async function runTest(name,fn){
@@ -79,37 +79,39 @@ await runTest('solo pendientes y busqueda funciona con filas pagadas y no pagada
  const ctx=await context();const page=await ctx.newPage();
  await page.goto(base+'index.html',{waitUntil:'domcontentloaded'});
  await page.setContent(
- '<div id="billing-person-hub-mount"></div>'+
+ '<div id="billing-page-toolbar"></div>'+
  '<div id="billing-results"><table>'+
  '<thead><tr><th>Detalle</th><th>Debe</th></tr></thead>'+
  '<tbody><tr id="unpaid"><td>70 animales <input type="checkbox" data-monto="11900"></td><td>$ 11.900,00</td></tr>'+
  '<tr id="paid"><td>Liquidado <input type="checkbox" data-monto="0"></td><td>$ 0,00</td></tr>'+
- '<tr id="due"><td>46 animales</td><td>$ 7.820,00</td></tr></tbody>'+
+ '<tr id="due" data-billing-due="7820"><td>46 animales</td><td>$ 7.820,00</td></tr></tbody>'+
  '</table></div>');
  const js=fs.readFileSync(path.join(front,'dist/js/pages/admin/facturacion/billingQuickFilters.js'),'utf8');
  await page.evaluate(async(code)=>{
   const src=URL.createObjectURL(new Blob([code],{type:'text/javascript'}));
-  await import(src);URL.revokeObjectURL(src);
+  const mod = await import(src);URL.revokeObjectURL(src);
+  mod.mountBillingPending(document.getElementById('billing-page-toolbar'), 'depto');
+  mod.installBillingResultFilters('depto');
  },js);
  await page.waitForSelector('#billing-quick-pending');
- await page.locator('#billing-quick-pending').check();
- await page.waitForFunction(()=>document.getElementById('paid')?.classList.contains('d-none'),{timeout:3000});
- if(await page.locator('#unpaid.d-none,#due.d-none').count())throw Error('Unpaid row hidden');
+ await page.locator('#billing-quick-pending').click();
+ await page.waitForFunction(()=>document.getElementById('paid')?.hasAttribute('data-billing-filter-hidden'),{timeout:3000});
+ if(await page.locator('#unpaid[data-billing-filter-hidden],#due[data-billing-filter-hidden]').count())throw Error('Unpaid row hidden');
  await page.locator('#unpaid input').check();
  await page.locator('#billing-quick-search').fill('46 animales');
- await page.waitForFunction(()=>document.getElementById('unpaid')?.classList.contains('d-none'),{timeout:3000});
+ await page.waitForFunction(()=>document.getElementById('unpaid')?.hasAttribute('data-billing-filter-hidden'),{timeout:3000});
  if(await page.locator('#unpaid input:checked').count())throw Error('Hidden payment remained selected');
  if(!(await page.locator('#unpaid input').isDisabled()))throw Error('Hidden payment not disabled');
  await page.locator('#billing-quick-search').fill('70 animales');
- await page.waitForFunction(()=>document.getElementById('due')?.classList.contains('d-none'),{timeout:3000});
- if(await page.locator('#unpaid.d-none').count())throw Error('Search hides matching row');
+ await page.waitForFunction(()=>document.getElementById('due')?.hasAttribute('data-billing-filter-hidden'),{timeout:3000});
+ if(await page.locator('#unpaid[data-billing-filter-hidden]').count())throw Error('Search hides matching row');
  await page.locator('#billing-quick-search').fill('');
- await page.waitForFunction(()=>!document.getElementById('due')?.classList.contains('d-none'),{timeout:3000});
+ await page.waitForFunction(()=>!document.getElementById('due')?.hasAttribute('data-billing-filter-hidden'),{timeout:3000});
  await page.evaluate(()=>{
-  document.querySelector('tbody').innerHTML='<tr id="refresh-paid"><td>Liquidado</td><td>$ 0,00</td></tr><tr id="refresh-unpaid"><td>Nuevo</td><td>$ 5,00</td></tr>';
+  document.querySelector('tbody').innerHTML='<tr id="refresh-paid" data-billing-due="0"><td>Liquidado</td><td>$ 0,00</td></tr><tr id="refresh-unpaid" data-billing-due="5"><td>Nuevo</td><td>$ 5,00</td></tr>';
  });
- await page.waitForFunction(()=>document.getElementById('refresh-paid')?.classList.contains('d-none'),{timeout:3000});
- if(await page.locator('#refresh-unpaid.d-none').count())throw Error('Dynamic new due row hidden');
+ await page.waitForFunction(()=>document.getElementById('refresh-paid')?.hasAttribute('data-billing-filter-hidden'),{timeout:3000});
+ if(await page.locator('#refresh-unpaid[data-billing-filter-hidden]').count())throw Error('Dynamic new due row hidden');
  await ctx.close();
 });
 await browser.close();

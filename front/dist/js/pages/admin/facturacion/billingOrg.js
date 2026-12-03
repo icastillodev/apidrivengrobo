@@ -8,11 +8,12 @@ import {
     getFacturacionDerivacionSeleccionFromDom as getFacturacionDerivacionSeleccionOrg,
     getFiltrosAlcanceDerivacionCached,
 } from './billingDerivacionFiltros.js';
-import { billingPageHref, initBillingPageHub } from './billingPersonHub.js?v=20261203-rutas';
+import { billingPageHref, initBillingPageHub } from './billingPersonHub.js?v=20261203-centro';
 
 let orgBillingReportLoadedOk = false;
 /** @type {{ organizaciones: unknown[], opts: { desde: string, hasta: string, chkAni: boolean, chkAlo: boolean, chkIns: boolean, facturacionDerivacion?: string } } | null} */
 let orgLastSnapshot = null;
+let selectedOrganization = null;
 
 export async function initBillingOrg() {
     const hoy = new Date();
@@ -26,12 +27,22 @@ export async function initBillingOrg() {
     aplicarVisibilidadColumnaFacturacionDerivacion(getFiltrosAlcanceDerivacionCached());
     const btn = document.getElementById('btn-cargar-org');
     if (btn) btn.addEventListener('click', cargarFacturacionOrg);
-    await initBillingPageHub('org', {
-        getDateRange: () => ({
-            desde: document.getElementById('f-desde-org')?.value || '',
-            hasta: document.getElementById('f-hasta-org')?.value || '',
-        }),
-    });
+    await initBillingPageHub('org');
+    const requested = Number(new URLSearchParams(location.search).get('org'));
+    if (Number.isSafeInteger(requested) && requested > 0) {
+        selectedOrganization = requested;
+        const controls = document.createElement('div');
+        controls.className = 'mb-2';
+        const clear = document.createElement('a');
+        clear.href = billingPageHref('org');
+        clear.className = 'btn btn-outline-secondary btn-sm';
+        clear.textContent = window.txt?.facturacion?.org_todas
+            || ({ en: 'Show all organizations', pt: 'Ver todas as organizações' }[document.documentElement.lang.slice(0,2)])
+            || 'Ver todas las organizaciones';
+        controls.append(clear);
+        document.getElementById('billing-results-org')?.before(controls);
+        await cargarFacturacionOrg();
+    }
 }
 
 async function cargarFacturacionOrg() {
@@ -63,6 +74,7 @@ async function cargarFacturacionOrg() {
             chkAni,
             chkAlo,
             chkIns,
+            ...(selectedOrganization ? { idOrganismo: selectedOrganization } : {}),
             facturacionDerivacion: getFacturacionDerivacionSeleccionOrg()
         });
         if (res.status === 'success' && res.data && res.data.organizaciones) {
@@ -132,7 +144,7 @@ function renderResultadosOrg(organizaciones, opts) {
             const dt = d.totales || {};
             const linkDepto = getDeptoReportLink(d.iddeptoA, opts);
             html += `
-                                <tr>
+                                <tr data-billing-due="${Number(dt.globalDeuda) || 0}">
                                     <td class="ps-3 fw-bold">${escapeHtml(d.NombreDeptoA)}</td>
                                     <td class="text-end text-danger fw-bold">${fDeuda(dt.globalDeuda)}</td>
                                     <td class="text-end text-success">${fDeuda(dt.totalPagado)}</td>

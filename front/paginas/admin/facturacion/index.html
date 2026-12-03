@@ -10,60 +10,16 @@
     <link href="https://fonts.googleapis.com/css2?family=Lato:wght@400;700;900&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="../../../dist/style/css/tailwind.css?v=20260703">
     
-<style>
-        body { font-family: 'Lato', sans-serif; background-color: #f4f7f6; }
-        .breadcrumb-item + .breadcrumb-item::before { content: "/"; color: #dee2e6; }
-        
-        .card-billing-option { transition: all 0.3s ease; border: none; cursor: pointer; overflow: hidden; }
-        .card-billing-option:hover { transform: translateY(-10px); box-shadow: 0 15px 30px rgba(0,0,0,0.1) !important; }
-        
-        /* Círculos perfectos */
-        .icon-circle { 
-            width: 70px; height: 70px; border-radius: 50%; 
-            display: flex; align-items: center; justify-content: center; 
-            font-size: 2rem; margin: 0 auto 20px; transition: all 0.3s ease; 
-        }
-        .icon-circle i { display: flex; line-height: 0; } /* FIX: Evita que el icono se caiga */
-        .card-billing-option:hover .icon-circle { transform: scale(1.1); }
-        
-        /* Colores exactos (Fondo pastel, Icono fuerte) */
-        .ic-depto { background-color: #e8f5e9; color: #198754; }
-        .ic-persona { background-color: #cfe2ff; color: #0d6efd; }
-        .ic-proto { background-color: #e2e3e5; color: #212529; }
-
-        .btn-select { font-size: 10px; font-weight: 900; letter-spacing: 1px; text-transform: uppercase; }
-    </style>
+    <style>body { font-family: Lato, sans-serif; background-color: #f4f7f6; }</style>
 
     <script type="module">
         import { Auth } from '../../../dist/js/auth.js?v=20260703';
-        import { API } from '../../../dist/js/api.js';
-        import { billingPageHref } from '../../../dist/js/pages/admin/facturacion/billingPersonHub.js?v=20261203-rutas';
         import { initMenu } from '../../../dist/js/components/MenuComponent.js?v=20261006e';
         import { showLoader, hideLoader } from '../../../dist/js/components/LoaderComponent.js?v=20260703';
         import { NotificationManager } from '../../../dist/js/NotificationManager.js?v=20260703';
         import { checkUrlParamsAndOpen } from '../../../dist/js/components/UrlRouter.js';
         import { loadLanguage, translatePage } from '../../../dist/js/utils/i18n.js?v=20260703';
 
-        window.irFacturacion = (modulo) => window.location.assign(billingPageHref(modulo));
-
-        async function toggleInstitutionBillingCardByNetwork() {
-            const cardCol = document.getElementById('billing-card-institucion-col');
-            if (!cardCol) return;
-            cardCol.classList.add('d-none');
-
-            try {
-                const instActiva = Auth.getVal('instId') || '';
-                if (!instActiva) return;
-                const res = await API.request(`/forms/derivation/targets?inst=${encodeURIComponent(instActiva)}&instId=${encodeURIComponent(instActiva)}`);
-                const hasNetworkTargets = res?.status === 'success' && Array.isArray(res.data) && res.data.length > 0;
-                if (hasNetworkTargets) {
-                    cardCol.classList.remove('d-none');
-                }
-            } catch (e) {
-                console.warn('No se pudo verificar red para facturación por institución:', e);
-            }
-        }
-        
         document.addEventListener('DOMContentLoaded', async () => {
             showLoader();
             try {
@@ -78,9 +34,8 @@
                     await initMenu();
                     NotificationManager.init();
                 }
-                await toggleInstitutionBillingCardByNetwork();
 
-                const { initBillingHubIndex } = await import('../../../dist/js/pages/admin/facturacion/billingHubIndex.js?v=20261203-rutas');
+                const { initBillingHubIndex } = await import('../../../dist/js/pages/admin/facturacion/billingHubIndex.js?v=20261203-centro');
                 await initBillingHubIndex();
 
                 setTimeout(() => { checkUrlParamsAndOpen(); }, 300);
@@ -93,6 +48,7 @@
 
     </script>
     <link rel="stylesheet" href="../../../dist/style/css/responsive-polish.css?v=20261107a">
+    <link rel="stylesheet" href="../../../dist/style/css/billing-navigation.css?v=20261203-centro">
 </head>
 <body>
     <div class="container-fluid my-5 px-4 px-md-5">
@@ -109,77 +65,23 @@
                 </ol>
             </nav>
 
-            <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-4 facturacion-hub-header">
-                <div class="text-center text-md-start flex-grow-1">
-                    <h4 class="fw-bold m-0 uppercase" style="letter-spacing: -0.5px;" data-i18n="facturacion.centro_liquidacion"></h4>
-                    <p class="text-muted small mt-1 mb-0" data-i18n="facturacion.subtitulo"></p>
-                </div>
-                <button
-                    type="button"
-                    class="btn btn-outline-secondary btn-sm fw-bold shadow-sm align-self-start"
-                    data-gecko-cap-help="admin/facturacion/index"
-                    data-gecko-cap-modal="#modal-facturacion-index-help"
-                >
-                    <i class="bi bi-question-circle me-1"></i> <span data-i18n="facturacion.btn_ayuda">Ayuda</span>
-                </button>
-            </div>
-
-            <div id="billing-category-tabs" class="mb-2"></div>
-            <div id="billing-person-hub-mount" class="mb-4"></div>
-
-            <div class="row g-4 justify-content-center mb-4" id="billing-hub-grid">
-                
-                <div class="col-lg-3 col-md-4">
-                    <div class="card h-100 shadow-sm card-billing-option p-4 text-center border-top border-5 border-success" onclick="irFacturacion('depto')">
-                        <div class="icon-circle ic-depto shadow-sm">
-                            <i class="bi bi-building-gear"></i>
-                        </div>
-                        <h6 class="fw-bold uppercase mb-2" data-i18n="facturacion.por_depto">Por Departamento</h6>
-                        <p class="text-muted" style="font-size: 12px; line-height: 1.4;" data-i18n="facturacion.desc_depto"></p>
+            <section class="billing-center-hero" aria-labelledby="billing-center-title">
+                <div class="billing-center-heading">
+                    <div>
+                        <h1 id="billing-center-title" class="h3 fw-bold mb-2">Centro de Facturación</h1>
+                        <p id="billing-center-intro" class="mb-0 text-muted">Encontrá una cuenta o entrá a la sección que necesitás.</p>
                     </div>
+                    <button type="button" class="btn btn-outline-secondary btn-sm align-self-start"
+                        data-gecko-cap-help="admin/facturacion/index" data-gecko-cap-modal="#modal-facturacion-index-help">
+                        <i class="bi bi-question-circle me-1" aria-hidden="true"></i><span data-i18n="facturacion.btn_ayuda">Ayuda</span>
+                    </button>
                 </div>
-
-                <div class="col-lg-3 col-md-4">
-                    <div class="card h-100 shadow-sm card-billing-option p-4 text-center border-top border-5 border-info" onclick="irFacturacion('org')">
-                        <div class="icon-circle shadow-sm" style="background-color: #e0f7fa; color: #0891b2;">
-                            <i class="bi bi-diagram-3"></i>
-                        </div>
-                        <h6 class="fw-bold uppercase mb-2" data-i18n="facturacion.por_organizacion">Por Organización</h6>
-                        <p class="text-muted" style="font-size: 12px; line-height: 1.4;" data-i18n="facturacion.desc_organizacion"></p>
-                    </div>
-                </div>
-
-                <div class="col-lg-3 col-md-4">
-                    <div class="card h-100 shadow-sm card-billing-option p-4 text-center border-top border-5 border-primary" onclick="irFacturacion('investigador')">
-                        <div class="icon-circle ic-persona shadow-sm">
-                            <i class="bi bi-person-vcard"></i>
-                        </div>
-                        <h6 class="fw-bold uppercase mb-2" data-i18n="facturacion.por_investigador">Por Persona</h6>
-                        <p class="text-muted" style="font-size: 12px; line-height: 1.4;" data-i18n="facturacion.desc_investigador"></p>
-                    </div>
-                </div>
-
-                <div class="col-lg-3 col-md-4">
-                    <div class="card h-100 shadow-sm card-billing-option p-4 text-center border-top border-5 border-dark" onclick="irFacturacion('protocolo')">
-                        <div class="icon-circle ic-proto shadow-sm">
-                            <i class="bi bi-file-earmark-medical"></i>
-                        </div>
-                        <h6 class="fw-bold uppercase mb-2" data-i18n="facturacion.por_protocolo">Por Protocolo</h6>
-                        <p class="text-muted" style="font-size: 12px; line-height: 1.4;" data-i18n="facturacion.desc_protocolo"></p>
-                    </div>
-                </div>
-
-                <div id="billing-card-institucion-col" class="col-lg-3 col-md-4 d-none">
-                    <div class="card h-100 shadow-sm card-billing-option p-4 text-center border-top border-5 border-primary" onclick="irFacturacion('institucion')">
-                        <div class="icon-circle shadow-sm" style="background-color: #efe7ff; color: #6f42c1;">
-                            <i class="bi bi-buildings-fill"></i>
-                        </div>
-                        <h6 class="fw-bold uppercase mb-2" data-i18n="facturacion.por_institucion">Por Institución</h6>
-                        <p class="text-muted" style="font-size: 12px; line-height: 1.4;" data-i18n="facturacion.desc_institucion"></p>
-                    </div>
-                </div>
-
-            </div>
+                <div id="billing-page-toolbar" class="billing-page-toolbar"></div>
+            </section>
+            <section class="billing-center-sections" aria-labelledby="billing-center-sections">
+                <h2 id="billing-center-sections" class="h6 fw-bold mb-3">Entrar por sección</h2>
+                <div id="billing-hub-grid" class="billing-card-grid"></div>
+            </section>
         </div>
     </div>
 
@@ -213,6 +115,5 @@
     </div>
 
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
-    <script type="module" src="../../../dist/js/pages/admin/facturacion/billingQuickFilters.js?v=20261112a"></script>
 </body>
 </html>

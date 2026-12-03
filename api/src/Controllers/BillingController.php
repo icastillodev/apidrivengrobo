@@ -381,7 +381,11 @@ class BillingController {
             $organizacionesRaw = $this->model->getOrganizacionesConDeptos($instId);
             $organizaciones = [];
 
+            $organizationId = filter_var($f['idOrganismo'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
             foreach ($organizacionesRaw as $org) {
+                if ($organizationId && (int) $org['idOrganismo'] !== $organizationId) {
+                    continue;
+                }
                 $totalesOrg = ['globalDeuda' => 0, 'deudaAnimales' => 0, 'deudaReactivos' => 0, 'deudaAlojamiento' => 0, 'deudaInsumos' => 0, 'totalPagado' => 0];
                 $departamentos = [];
 

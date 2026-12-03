@@ -15,7 +15,7 @@ import {
 import './billingPayments.js';
 import './modals/manager.js?v=20261203-undo';
 import { setBillingResultsLoadingInline } from './billingResultsLoading.js';
-import { initBillingPageHub } from './billingPersonHub.js?v=20261203-rutas';
+import { initBillingPageHub } from './billingPersonHub.js?v=20261203-centro';
 
 let currentReportDataInst = null;
 /** Solo se pintan N tarjetas por institución a la vez; los saldos se piden solo para esa página. */
@@ -106,12 +106,13 @@ export async function initBillingInstitucion() {
     await cargarListaInstituciones();
     const btn = document.getElementById('btn-cargar-inst');
     if (btn) btn.addEventListener('click', cargarFacturacionInstitucion);
-    await initBillingPageHub('institucion', {
-        getDateRange: () => ({
-            desde: document.getElementById('f-desde-inst')?.value || '',
-            hasta: document.getElementById('f-hasta-inst')?.value || '',
-        }),
-    });
+    await initBillingPageHub('institucion');
+    const id = new URLSearchParams(location.search).get('idInst');
+    const institutions = document.getElementById('sel-inst-solicitante');
+    if (id && [...(institutions?.options || [])].some(option => option.value === id)) {
+        institutions.value = id;
+        await cargarFacturacionInstitucion();
+    }
 }
 
 async function cargarListaInstituciones() {
@@ -546,7 +547,7 @@ function renderTipoSectionRows(grouped, fmt, inst, t) {
             const tipoModal = getTipoModal(tipoKey);
             const idInv = item.idInvestigador != null && item.idInvestigador !== '' ? parseInt(item.idInvestigador, 10) : '';
             rows.push(`
-                <tr class="text-center align-middle pointer" style="${rowStyle}" onclick="if(event.target.tagName!=='INPUT' && event.target.tagName!=='BUTTON' && !event.target.closest('button')) window.openBillingInstModal('${tipoModal}', ${item.idformA})">
+                <tr class="text-center align-middle pointer" data-billing-due="${debe}" data-estado-cobro="${Number(item.estadoCobro) || 0}" style="${rowStyle}" onclick="if(event.target.tagName!=='INPUT' && event.target.tagName!=='BUTTON' && !event.target.closest('button')) window.openBillingInstModal('${tipoModal}', ${item.idformA})">
                     <td><input type="checkbox" class="check-item-inst" data-inst="${inst.idInstitucionSolicitante}" data-id="${idFact}" data-idusr="${idInv}" data-monto="${debe}" ${chkDisabled}></td>
                     <td class="small text-muted fw-bold">#${item.idformA}${billingDerivadaLiquidacionBadge(Object.assign({}, item, instItemBadgeDerivadaRow(item)))}</td>
                     <td>${estadoBadge}</td>

@@ -16,7 +16,7 @@ import {
     getAmbitoInternoExternoFromDom,
     getFiltrosAlcanceDerivacionCached,
 } from '../billingDerivacionFiltros.js';
-import { initBillingPageHub } from '../billingPersonHub.js?v=20261203-rutas';
+import { initBillingPageHub, downloadBillingPersonCsv } from '../billingPersonHub.js?v=20261203-centro';
 
 /** Textos facturación (incl. `billing_depto`, `billing_investigador`) */
 function txF() {
@@ -120,15 +120,10 @@ export async function initBillingInvestigador() {
                 renderizarOpcionesInvestigador(listaInvestigadoresBaseFiltrada());
             });
         }
-        await initBillingPageHub('investigador', {
-            getDateRange: () => ({
-                desde: document.getElementById('f-desde')?.value || '',
-                hasta: document.getElementById('f-hasta')?.value || '',
-            }),
-            onInvestigatorPick: (idUsr) => {
-                const sel = document.getElementById('sel-investigador');
-                if (sel) sel.value = String(idUsr);
-            },
+        await initBillingPageHub('investigador');
+        document.getElementById('billing-investigador-csv')?.addEventListener('click', () => {
+            const report = window.currentReportData;
+            downloadBillingPersonCsv(report, report?.perfil?.IdUsrA || document.getElementById('sel-investigador')?.value);
         });
         autoLoadFromUrlParams();
     } catch (error) { 
@@ -141,19 +136,6 @@ function autoLoadFromUrlParams() {
     const idUsr = params.get('idUsr');
     const all = params.get('all');
     if (!idUsr) return;
-
-    const select = document.getElementById('sel-investigador');
-    if (select) {
-        // Si no existe opción en el select, la inyectamos para permitir carga directa desde Gestión de Usuarios
-        const exists = Array.from(select.options).some(o => String(o.value) === String(idUsr));
-        if (!exists) {
-            const opt = document.createElement('option');
-            opt.value = idUsr;
-            opt.textContent = (txBI().opt_investigador_id || 'Investigador ID {id}').replace(/\{id\}/g, idUsr);
-            select.appendChild(opt);
-        }
-        select.value = idUsr;
-    }
 
     if (String(all) === '1') {
         // Historial completo por defecto
@@ -173,6 +155,18 @@ function autoLoadFromUrlParams() {
     }
 
     renderizarOpcionesInvestigador(listaInvestigadoresBaseFiltrada());
+    const select = document.getElementById('sel-investigador');
+    if (select) {
+        // Si no existe opción en el select, la inyectamos para permitir carga directa desde Gestión de Usuarios
+        const exists = Array.from(select.options).some(o => String(o.value) === String(idUsr));
+        if (!exists) {
+            const opt = document.createElement('option');
+            opt.value = idUsr;
+            opt.textContent = (txBI().opt_investigador_id || 'Investigador ID {id}').replace(/\{id\}/g, idUsr);
+            select.appendChild(opt);
+        }
+        select.value = idUsr;
+    }
 
     setTimeout(() => {
         window.cargarFacturacionInvestigador();
@@ -296,6 +290,7 @@ window.cargarFacturacionInvestigador = async () => {
 };
 
 function renderizarResultados(data) {
+    document.getElementById('billing-investigador-csv')?.classList.toggle('d-none', !data);
     const container = document.getElementById('billing-results');
     const dashboardArea = document.getElementById('dashboard-area');
     const saldoContainer = document.getElementById('contenedor-saldo-maestro');

@@ -38,7 +38,7 @@ const shell = {
     export async function refreshMenuNotifications(){}`,
     // Solo la variante con estas mayúsculas existe en el servidor Linux.
     '/dist/js/components/menujs/MenuConfig.js': "export function getRoleName(){return 'Administración';}",
-    '/dist/js/components/LoaderComponent.js': 'export function showLoader(){} export function hideLoader(){ document.getElementById("gecko-boot-overlay")?.remove(); }',
+    '/dist/js/components/LoaderComponent.js': 'export function showLoader(){} export function hideLoader(){ document.getElementById("gecko-boot-overlay")?.remove(); document.body.classList.add("gecko-loaded"); }',
     '/dist/js/utils/i18n.js': `export async function loadLanguage(){}
         export function translatePage(){
             document.querySelectorAll('[data-i18n="facturacion.volver_seleccion"]').forEach(e=>e.textContent='Volver al centro');
@@ -54,11 +54,30 @@ const server = http.createServer((req, res) => {
     const u = new URL(req.url, 'http://127.0.0.1');
     if (u.pathname.startsWith('/fixture-api/')) {
         const route = u.pathname.slice('/fixture-api'.length);
-        calls.push({ route, method: req.method, params: u.searchParams });
+        const call = { route, method: req.method, params: u.searchParams };
+        calls.push(call);
+        if (req.method === 'POST') {
+            let body = '';
+            req.on('data', chunk => { body += chunk; });
+            req.on('end', () => { call.body = JSON.parse(body || '{}'); });
+        }
         let data = [];
         if (route === '/users/list-investigators') {
             if (u.searchParams.has('fixtureUserError')) return json(res, { status: 'error' });
             data = [{ IdUsrA: 77, ApellidoA: 'Pérez', NombreA: 'Ángela', SaldoDinero: 50 }];
+        } else if (route === '/deptos/list') {
+            data = [{ iddeptoA: 71, NombreDeptoA: 'Departamento Celular', idOrganismo: 25, NombreOrganismoSimple: 'Organización Biomédica' }];
+        } else if (route === '/billing/list-active-protocols') {
+            data = [{ idprotA: 42, nprotA: 'P-2026', tituloA: 'Células', nombreDepartamento: 'Departamento Celular' }];
+        } else if (route === '/billing/instituciones-derivadas') {
+            data = [{ id: 83, nombre: 'Institución Norte' }];
+        } else if (route === '/billing/org-report') {
+            data = { organizaciones: [{ idOrganismo: 25, nombre: 'Organización Biomédica', departamentos: [
+                { iddeptoA: 71, NombreDeptoA: 'Departamento Celular', totales: { globalDeuda: 80 } },
+                { iddeptoA: 72, NombreDeptoA: 'Departamento liquidado', totales: { globalDeuda: 0, totalPagado: 45 } },
+            ] }] };
+        } else if (route === '/billing/deptos-derivacion-origenes') {
+            data = {};
         } else if (route === '/forms/derivation/targets') {
             data = [{ id: 83 }];
         } else if (route === '/billing/investigador-report') {
@@ -104,7 +123,8 @@ const server = http.createServer((req, res) => {
         res.writeHead(404);
         return res.end('Página no encontrada');
     }
-    const mime = file.endsWith('.html') ? 'text/html; charset=utf-8' : 'text/javascript; charset=utf-8';
+    const mime = file.endsWith('.html') ? 'text/html; charset=utf-8'
+        : file.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8';
     res.writeHead(200, { 'Content-Type': mime });
     return fs.createReadStream(file).pipe(res);
 });
@@ -138,35 +158,81 @@ try {
     const nav = page.locator('#billing-category-tabs');
     const pretty = category => '/admin/facturacion/' + category;
     await open(pretty('index'));
-    await nav.locator('a[aria-current="page"]').waitFor();
-    for (const key of routes) {
-        const link = nav.locator('a[href="' + pretty(key) + '"]');
-        await link.waitFor();
-        if (key === 'index') continue;
+    const gridCategories = page.locator('#billing-hub-grid');
+    await gridCategories.locator('a').first().waitFor();
+    assert.equal(await gridCategories.locator('a').count(), 5);
+    assert.equal(await page.locator('#billing-person-hub-mount').count(), 0);
+    assert.equal(await page.locator('#billing-quick-filters').count(), 0);
+    assert.equal(calls.filter(x => x.route === '/users/list-investigators').length, 0, 'lazy search directory');
+
+    for (const key of routes.filter(key => key !== 'index')) {
+        const link = gridCategories.locator('a[href="' + pretty(key) + '"]');
         const [response] = await Promise.all([page.waitForNavigation({ waitUntil: 'domcontentloaded' }), link.click()]);
         assert.equal(response.status(), 200, key);
         await nav.locator('a[aria-current="page"][href="' + pretty(key) + '"]').waitFor();
+        const pending = page.locator('#billing-quick-pending');
+        await pending.waitFor();
+        assert.equal(await pending.getAttribute('aria-pressed'), 'false');
+        const panel = page.locator('#billing-quick-filters');
+        assert.equal(await panel.isVisible(), false, 'do not show empty result filters');
         const back = page.locator('a[data-billing-page="index"]');
         assert.equal(await back.getAttribute('href'), pretty('index'));
         await Promise.all([page.waitForURL(base + pretty('index'), { waitUntil: 'domcontentloaded' }), back.click()]);
     }
 
-    const selector = page.locator('#billing-hub-inv-select');
-    await selector.locator('option[value="77"]').waitFor({ state: 'attached' });
-    await selector.selectOption('77');
-    await page.locator('#billing-hub-inv-filter').fill('angela perez');
-    assert.equal(await selector.inputValue(), '77');
-    await page.locator('#billing-hub-btn-search').click();
-    await page.locator('#billing-hub-results tbody tr').first().waitFor();
-    assert.equal(await page.locator('#billing-hub-link-full').getAttribute('href'), pretty('investigador') + '?idUsr=77&all=1');
+    const globalPending = page.locator('#billing-page-toolbar').getByRole('button', { name: 'Solo pendientes de pago' });
+    await globalPending.click();
+    assert.equal(await globalPending.getAttribute('aria-pressed'), 'true');
+    await page.getByRole('button', { name: 'Buscar en Facturación' }).click();
+    const search = page.locator('#billing-global-search');
+    const searchBox = search.getByRole('searchbox');
+    await searchBox.fill('angela perez');
+    const person = search.getByRole('link', { name: /Ángela Pérez/ });
+    await person.waitFor();
+    assert.equal(await person.getAttribute('href'), pretty('investigador') + '?idUsr=77');
+    await searchBox.fill('biomedica');
+    const org = search.getByRole('link', { name: /^Organización Biomédica/ });
+    await org.waitFor();
+    await search.getByLabel('Buscar en').selectOption('org');
+    assert.equal(await search.locator('.billing-search-result').count(), 1);
+    assert.equal(await org.getAttribute('href'), pretty('org') + '?org=25');
+    await search.getByLabel('Buscar en').selectOption('all');
+    await searchBox.fill('P-2026');
+    assert.equal(await search.getByRole('link', { name: /Células/ }).getAttribute('href'), pretty('protocolo') + '?idProt=42');
+    await searchBox.fill('institucion norte');
+    assert.equal(await search.getByRole('link', { name: /Institución Norte/ }).getAttribute('href'), pretty('institucion') + '?idInst=83');
+    await searchBox.fill('departamento celular');
+    await search.getByLabel('Buscar en').selectOption('depto');
+    assert.equal(await search.getByRole('link', { name: /^Departamento Celular/ }).first().getAttribute('href'), pretty('depto') + '?depto=71');
+    await search.getByLabel('Buscar en').selectOption('all');
+    await searchBox.fill('biomedica');
+    await Promise.all([page.waitForURL(base + pretty('org') + '?org=25'), org.click()]);
+    await page.locator('#billing-results-org').getByText('Departamento Celular').waitFor();
+    assert.equal(calls.findLast(x => x.route === '/billing/org-report')?.body.idOrganismo, 25);
+    const scopedPending = page.locator('#billing-quick-pending');
+    await page.locator('#billing-results-org').getByText('Departamento liquidado').waitFor({ state: 'hidden' });
+    assert.equal(await scopedPending.getAttribute('aria-pressed'), 'true');
+    await scopedPending.click();
+    await page.locator('#billing-results-org').getByText('Departamento liquidado').waitFor();
+    await page.getByRole('button', { name: 'Usar preferencia general' }).click();
+    await page.locator('#billing-results-org').getByText('Departamento liquidado').waitFor({ state: 'hidden' });
 
     await open(pretty('index') + '?fixtureUserError=1');
-    await page.locator('#billing-hub-person-status.text-danger').waitFor();
-    assert.equal(await page.locator('#billing-hub-btn-search').isDisabled(), true);
+    await page.getByRole('button', { name: 'Buscar en Facturación' }).click();
+    await search.getByText('No se pudieron cargar algunas secciones. Podés reintentar.').waitFor();
+    await searchBox.fill('celulas');
+    await search.getByRole('link', { name: /Células/ }).waitFor();
+    await page.keyboard.press('Escape');
+    await search.waitFor({ state: 'hidden' });
+    await page.getByRole('button', { name: 'Buscar en Facturación' }).focus();
+    await page.setViewportSize({ width: 390, height: 820 });
+    await page.getByRole('button', { name: 'Buscar en Facturación' }).click();
+    assert.ok(await page.evaluate(() => document.querySelector('dialog[open]').getBoundingClientRect().width < innerWidth));
+    await page.keyboard.press('Escape');
 
     const physical = key => project + '/paginas/admin/facturacion/' + key + '.html';
     await open(physical('index'));
-    const localLink = nav.locator('a[href="' + physical('depto') + '"]');
+    const localLink = gridCategories.locator('a[href="' + physical('depto') + '"]');
     const [localResp] = await Promise.all([page.waitForNavigation({ waitUntil: 'domcontentloaded' }), localLink.click()]);
     assert.equal(localResp.status(), 200);
     await nav.locator('a[aria-current="page"][href="' + physical('depto') + '"]').waitFor();
@@ -217,7 +283,7 @@ try {
     assert.equal(await grid.locator('tr').count(), 2);
     assert.equal(calls.filter(x => x.route === '/billing/audit-history').at(-1).params.get('page'), '2');
     assert.deepEqual(errors, []);
-    assert.ok(calls.every(x => x.method === 'GET' || x.route === '/billing/investigador-report'));
+    assert.ok(calls.every(x => x.method === 'GET' || ['/billing/investigador-report', '/billing/org-report'].includes(x.route)));
     console.log('OK: seis pestañas, regreso al centro, buscador, prefijo local e historial con filtro por movimiento.');
 } finally {
     await browser.close();
