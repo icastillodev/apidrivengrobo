@@ -87,7 +87,6 @@ export function installBillingResultFilters(scope) {
     section.id = 'billing-quick-filters';
     section.className = 'billing-result-filters';
     section.setAttribute('aria-label', l.results);
-    section.hidden = true;
     const search = document.createElement('input');
     search.id = 'billing-quick-search';
     search.type = 'search';
@@ -97,8 +96,15 @@ export function installBillingResultFilters(scope) {
     const counter = document.createElement('output');
     counter.className = 'small text-muted';
     counter.setAttribute('aria-live', 'polite');
-    section.append(search, counter);
-    results.before(section);
+    const resultTools = document.createElement('div');
+    resultTools.className = 'billing-result-search';
+    resultTools.hidden = true;
+    resultTools.append(search, counter);
+    mountBillingPending(section, scope);
+    section.append(resultTools);
+    const anchor = document.querySelector('#dashboard-area, #dashboard-area-inst') || results;
+    anchor.before(section);
+    section.querySelector('#billing-quick-pending').setAttribute('aria-controls', results.id);
     const disabledByFilter = new WeakSet();
     let scheduled = false;
 
@@ -112,7 +118,7 @@ export function installBillingResultFilters(scope) {
         const rows = [...results.querySelectorAll('tbody > tr')].filter(row =>
             !row.classList.contains('d-none')
             && (row.hasAttribute('data-billing-due') || row.querySelector('input[type="checkbox"][data-monto]')));
-        section.hidden = rows.length === 0;
+        resultTools.hidden = rows.length === 0;
         const term = normalizeBillingText(search.value);
         const pendingOnly = billingPending(scope);
         let count = 0;

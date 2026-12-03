@@ -1,8 +1,8 @@
 /** Billing navigation, global account search, and individual CSV export. */
 import { API } from '../../../api.js';
 import { billingTipoExento, billingInsumoDebeCobrable } from './billingLocale.js';
-import { billingSearchLabels, mountBillingSearch } from './billingSearch.js?v=20261203-centro';
-import { installBillingResultFilters, mountBillingPending } from './billingQuickFilters.js?v=20261203-centro';
+import { billingSearchLabels, mountBillingSearch } from './billingSearch.js?v=20261203-tarjetas';
+import { installBillingResultFilters, mountBillingPending } from './billingQuickFilters.js?v=20261203-tarjetas';
 
 const txF = () => window.txt?.facturacion || {};
 const txH = () => txF().hub || {};
@@ -32,11 +32,11 @@ export function billingPageHref(category, query) {
 function categories() {
     const f = txF();
     return [
-        { key: 'investigador', label: f.por_investigador || 'Por persona', detail: f.desc_investigador || 'Ver el estado de cuenta de un investigador.', icon: 'bi-person-vcard' },
-        { key: 'protocolo', label: f.por_protocolo || 'Por protocolo', detail: f.desc_protocolo || 'Ver pedidos y alojamientos de un protocolo.', icon: 'bi-file-earmark-medical' },
         { key: 'depto', label: f.por_depto || 'Por departamento', detail: f.desc_depto || 'Consultar los cargos de un departamento.', icon: 'bi-building-gear' },
         { key: 'org', label: f.por_organizacion || 'Por organización', detail: f.desc_organizacion || 'Comparar los departamentos de una organización.', icon: 'bi-diagram-3' },
-        { key: 'institucion', label: f.por_institucion || 'Por institución', detail: f.desc_institucion || 'Revisar la facturación entre instituciones.', icon: 'bi-buildings' },
+        { key: 'investigador', label: f.por_investigador || 'Por persona', detail: f.desc_investigador || 'Ver el estado de cuenta de un investigador.', icon: 'bi-person-vcard' },
+        { key: 'protocolo', label: f.por_protocolo || 'Por protocolo', detail: f.desc_protocolo || 'Ver pedidos y alojamientos de un protocolo.', icon: 'bi-file-earmark-medical' },
+        { key: 'institucion', label: f.por_institucion || 'Por institución', detail: f.desc_institucion || 'Revisar la facturación entre instituciones.', icon: 'bi-buildings-fill' },
     ];
 }
 
@@ -68,15 +68,15 @@ export async function initBillingPageHub(activeCategory) {
         const grid = document.getElementById('billing-hub-grid');
         if (grid) grid.innerHTML = items.map(t => `<a class="card-billing-option" href="${esc(billingPageHref(t.key))}" data-billing-category="${t.key}">
             <span class="billing-card-icon" aria-hidden="true"><i class="bi ${t.icon}"></i></span>
-            <span><strong>${esc(t.label)}</strong><small>${esc(t.detail)}</small></span>
-            <span class="billing-card-arrow" aria-hidden="true">→</span></a>`).join('');
+            <span class="billing-card-copy"><strong>${esc(t.label)}</strong><small>${esc(t.detail)}</small></span>
+            <span class="billing-card-arrow" aria-hidden="true"><i class="bi bi-arrow-right"></i></span></a>`).join('');
     } else {
         mountBillingCategoryTabs(nav, activeCategory, items);
         installBillingResultFilters(activeCategory);
     }
     if (controls) {
         mountBillingSearch(controls, items, billingPageHref);
-        mountBillingPending(controls, activeCategory === 'index' ? 'general' : activeCategory);
+        if (activeCategory === 'index') mountBillingPending(controls);
     }
 }
 

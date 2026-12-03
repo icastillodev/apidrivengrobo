@@ -160,7 +160,26 @@ try {
     await open(pretty('index'));
     const gridCategories = page.locator('#billing-hub-grid');
     await gridCategories.locator('a').first().waitFor();
-    assert.equal(await gridCategories.locator('a').count(), 5);
+    assert.deepEqual(await gridCategories.locator('a').evaluateAll(cards => cards.map(card => card.dataset.billingCategory)), routes.slice(1));
+    const cardStyles = () => gridCategories.locator('a').evaluateAll(cards => cards.map(card => {
+        const icon = getComputedStyle(card.querySelector('.billing-card-icon'));
+        return { border: getComputedStyle(card).borderTopColor, iconBackground: icon.backgroundColor,
+            iconRadius: icon.borderRadius, iconSize: parseFloat(icon.width), width: card.offsetWidth, left: card.offsetLeft };
+    }));
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const lightCards = await cardStyles();
+    assert.equal(new Set(lightCards.map(card => card.border)).size, 5);
+    assert.equal(new Set(lightCards.map(card => card.left)).size, 5);
+    assert.ok(lightCards.every(card => card.iconRadius === '50%' && card.iconSize >= 60));
+    await page.evaluate(() => document.documentElement.dataset.bsTheme = 'dark');
+    const darkCards = await cardStyles();
+    assert.equal(new Set(darkCards.map(card => card.iconBackground)).size, 5);
+    assert.notEqual(darkCards[0].iconBackground, lightCards[0].iconBackground);
+    await page.setViewportSize({ width: 390, height: 820 });
+    const mobileCards = await cardStyles();
+    assert.equal(new Set(mobileCards.map(card => card.left)).size, 1);
+    assert.ok(mobileCards.every(card => card.width <= 390 && card.iconRadius === '50%'));
+    await page.setViewportSize({ width: 1024, height: 800 });
     assert.equal(await page.locator('#billing-person-hub-mount').count(), 0);
     assert.equal(await page.locator('#billing-quick-filters').count(), 0);
     assert.equal(calls.filter(x => x.route === '/users/list-investigators').length, 0, 'lazy search directory');
@@ -170,11 +189,27 @@ try {
         const [response] = await Promise.all([page.waitForNavigation({ waitUntil: 'domcontentloaded' }), link.click()]);
         assert.equal(response.status(), 200, key);
         await nav.locator('a[aria-current="page"][href="' + pretty(key) + '"]').waitFor();
-        const pending = page.locator('#billing-quick-pending');
+        const panel = page.locator('#billing-quick-filters');
+        const pending = panel.getByRole('button', { name: 'Solo pendientes de pago' });
         await pending.waitFor();
         assert.equal(await pending.getAttribute('aria-pressed'), 'false');
-        const panel = page.locator('#billing-quick-filters');
-        assert.equal(await panel.isVisible(), false, 'do not show empty result filters');
+        assert.equal(await panel.getByRole('searchbox').isVisible(), false, 'hide result search until there are rows');
+        const resultId = await pending.getAttribute('aria-controls');
+        assert.ok(await page.evaluate(id => document.getElementById('billing-quick-filters').compareDocumentPosition(document.getElementById(id)) & Node.DOCUMENT_POSITION_FOLLOWING, resultId));
+        await page.evaluate(id => {
+            const results = document.getElementById(id);
+            results.closest('#dashboard-area')?.classList.remove('d-none');
+            results.insertAdjacentHTML('beforeend', `<table id="fixture-pending-rows"><tbody>
+                <tr data-billing-due="50"><td>Con deuda</td></tr><tr data-billing-due="0"><td>Liquidado</td></tr></tbody></table>`);
+        }, resultId);
+        const paid = page.locator('#fixture-pending-rows').getByText('Liquidado');
+        await panel.getByRole('searchbox').waitFor();
+        await pending.click();
+        assert.equal(await pending.getAttribute('aria-pressed'), 'true');
+        await paid.waitFor({ state: 'hidden' });
+        await page.locator('#fixture-pending-rows').getByText('Con deuda').waitFor();
+        await panel.getByRole('button', { name: 'Usar preferencia general' }).click();
+        await paid.waitFor();
         const back = page.locator('a[data-billing-page="index"]');
         assert.equal(await back.getAttribute('href'), pretty('index'));
         await Promise.all([page.waitForURL(base + pretty('index'), { waitUntil: 'domcontentloaded' }), back.click()]);
@@ -284,7 +319,7 @@ try {
     assert.equal(calls.filter(x => x.route === '/billing/audit-history').at(-1).params.get('page'), '2');
     assert.deepEqual(errors, []);
     assert.ok(calls.every(x => x.method === 'GET' || ['/billing/investigador-report', '/billing/org-report'].includes(x.route)));
-    console.log('OK: seis pestañas, regreso al centro, buscador, prefijo local e historial con filtro por movimiento.');
+    console.log('OK: tarjetas por sección en claro/oscuro y móvil, filtro pendiente en los cinco reportes, buscador, prefijo local e historial.');
 } finally {
     await browser.close();
     await new Promise(done => server.close(done));

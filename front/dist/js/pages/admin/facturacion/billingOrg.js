@@ -8,7 +8,7 @@ import {
     getFacturacionDerivacionSeleccionFromDom as getFacturacionDerivacionSeleccionOrg,
     getFiltrosAlcanceDerivacionCached,
 } from './billingDerivacionFiltros.js';
-import { billingPageHref, initBillingPageHub } from './billingPersonHub.js?v=20261203-centro';
+import { billingPageHref, initBillingPageHub } from './billingPersonHub.js?v=20261203-tarjetas';
 
 let orgBillingReportLoadedOk = false;
 /** @type {{ organizaciones: unknown[], opts: { desde: string, hasta: string, chkAni: boolean, chkAlo: boolean, chkIns: boolean, facturacionDerivacion?: string } } | null} */
