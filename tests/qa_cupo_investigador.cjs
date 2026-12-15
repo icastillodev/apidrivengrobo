@@ -1,0 +1,31 @@
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const db=new (require('node:sqlite').DatabaseSync)(':memory:');
+const php=fs.readFileSync('api/src/Models/TodosProtocolos/UsuarioTodosProtocolosModel.php','utf8');
+const js=fs.readFileSync('front/dist/js/pages/usuario/modulesprotocolos/modals_view.js','utf8');
+const sql=php.match(/SELECT pf.idprotA, i.NombreInst,[\s\S]*?ORDER BY pf.idprotA, i.NombreInst/)[0].replace('$marcas','?');
+assert(!php.slice(php.indexOf('public function getNetworkProtocols'),php.indexOf('public function getProtocolSpecies')).includes('conCupoPorSede'));
+db.exec(`CREATE TABLE institucion(IdInstitucion,NombreInst);
+INSERT INTO institucion VALUES(1,'cupae'),(2,'urbe');
+CREATE TABLE formularioe(idformA,IdInstitucion,estado);
+CREATE TABLE protformr(idprotA,idformA);
+CREATE TABLE sexoe(idformA,totalA);`);
+function add(id,sede,n,status='Entregado',prot=1){
+ db.prepare('INSERT INTO formularioe VALUES(?,?,?)').run(id,sede,status);
+ db.prepare('INSERT INTO protformr VALUES(?,?)').run(prot,id);
+ db.prepare('INSERT INTO sexoe VALUES(?,?)').run(id,n);
+}
+[4,10,10,10,20].forEach((n,i)=>add(i,1,n));
+add(5,2,10); add(6,2,15,'Suspendido'); add(7,1,20,'Entregado',2);
+const rows=()=>db.prepare(sql).all(1).map(r=>({sede:r.NombreInst,entregados:r.entregados,tramite:r.comprometidos-r.entregados}));
+const [balance,pdf]=require('node:vm').runInNewContext(js.slice(js.indexOf('function balanceProtocolo'),js.indexOf('function getUserNetworkStatusBadge'))+'\n[balanceProtocolo,buildPdfTemplate]',{window:{}});
+const p={AnimalesUsados:64,CantidadAniA:16,CupoPorSede:rows()};
+assert.deepEqual(rows().map(r=>r.entregados),[54,10]);
+assert.equal(balance(p).total,80);
+for (const v of ['CUPAE','URBE','>54<','>10<','>80<','>16<']) assert(pdf(p,[],'').includes(v));
+assert.equal(balance({}).detalle,'');
+assert.match(balance({...p,AnimalesUsados:54}).detalle,/Actualiz/);
+add(8,1,3,null);
+const next=balance({...p,CantidadAniA:13,CupoPorSede:rows()});
+assert.equal(next.tramite,3); assert.equal(next.total,80);
+console.log('OK: ficha, plantilla PDF, saldos, pendientes, permisos de catálogo y aviso');
