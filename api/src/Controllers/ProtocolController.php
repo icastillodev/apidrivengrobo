@@ -160,7 +160,8 @@ class ProtocolController {
                 throw new \Exception('ID de protocolo inválido');
             }
 
-            $data = $this->model->getNetworkStatusByProtocol($idprotA, (int)$sesion['instId']);
+            $incluirCupo = in_array((int)($sesion['role'] ?? 0), [1, 2, 4], true);
+            $data = $this->model->getNetworkStatusByProtocol($idprotA, (int)$sesion['instId'], $incluirCupo);
             echo json_encode(['status' => 'success', 'data' => $data]);
         } catch (\Exception $e) {
             http_response_code(500);

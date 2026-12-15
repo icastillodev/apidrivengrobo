@@ -709,7 +709,7 @@ class ProtocolModel {
         }
     }
 
-    public function getNetworkStatusByProtocol($idprotA, $instId) {
+    public function getNetworkStatusByProtocol($idprotA, $instId, bool $incluirCupo = false) {
         $idprotA = (int)$idprotA;
         $instId = (int)$instId;
         if ($idprotA <= 0 || $instId <= 0) {
@@ -779,6 +779,28 @@ class ProtocolModel {
         $targets = array_map('intval', $stmtTargets->fetchAll(PDO::FETCH_COLUMN));
         $targetMap = array_fill_keys($targets, true);
 
+        // Solo cantidades por sede de la red ya autorizada, sin datos de terceros.
+        $cupos = [];
+        if ($incluirCupo) {
+            $consulta = $this->db->prepare("SELECT f.IdInstitucion,
+                       SUM(CASE WHEN f.estado = 'Entregado' THEN s.totalA ELSE 0 END) AS entregados,
+                       SUM(s.totalA) AS comprometidos
+                FROM protformr pf
+                JOIN formularioe f ON f.idformA = pf.idformA
+                JOIN sexoe s ON s.idformA = f.idformA
+                WHERE pf.idprotA = ?
+                  AND (f.estado IS NULL OR LOWER(TRIM(f.estado)) <> 'suspendido')
+                GROUP BY f.IdInstitucion");
+            $consulta->execute([$idprotA]);
+            foreach ($consulta->fetchAll(PDO::FETCH_ASSOC) as $fila) {
+                $entregados = (int)$fila['entregados'];
+                $cupos[(int)$fila['IdInstitucion']] = [
+                    'entregados' => $entregados,
+                    'tramite' => max(0, (int)$fila['comprometidos'] - $entregados)
+                ];
+            }
+        }
+
         $result = [];
         foreach ($instituciones as $inst) {
             $iid = (int)$inst['IdInstitucion'];
@@ -799,6 +821,8 @@ class ProtocolModel {
                 'IdInstitucion' => $iid,
                 'NombreInst' => $inst['NombreInst'],
                 'esPropietaria' => $isOwner ? 1 : 0,
+                'cupoSede' => $incluirCupo && ($isOwner || isset($targetMap[$iid]))
+                    ? ($cupos[$iid] ?? ['entregados' => 0, 'tramite' => 0]) : null,
                 'estado' => $status
             ];
         }
