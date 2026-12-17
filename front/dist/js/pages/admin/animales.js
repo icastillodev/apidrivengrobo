@@ -451,6 +451,9 @@ function renderTableBody(pageDataOverride = null) {
  */
 window.openAnimalModal = async (a) => {
     window._animalModalCatalogInstId = '';
+    window._animalModalSavedTaxonomy = null;
+    window._animalModalSpeciesLoadGen = (window._animalModalSpeciesLoadGen || 0) + 1;
+    window._animalModalCepasLoadGen = (window._animalModalCepasLoadGen || 0) + 1;
     window._animalModalFrozenSubesp = (a.idsubespA != null && a.idsubespA !== '') ? String(a.idsubespA) : null;
     window._animalModalFrozenPrecioUnit = (a.PrecioUnit != null && a.PrecioUnit !== '') ? String(a.PrecioUnit) : null;
     window._animalModalFrozenFechaPrecio = (a.FechaPrecioReferencia != null && String(a.FechaPrecioReferencia).trim() !== '')
@@ -564,21 +567,22 @@ window.openAnimalModal = async (a) => {
         const ci = Number(a.IdInstitucionActual || 0) > 0 ? Number(a.IdInstitucionActual) : Number(instId || 0);
         if (ci > 0) window._animalModalCatalogInstId = String(ci);
     }
-    if (useAllLocalSpecies) {
-        await window.loadSpeciesForProtocol(a.idprotA, a.idsubespA, { allLocal: true });
-    } else if (a.idprotA) {
-        await window.loadSpeciesForProtocol(a.idprotA, a.idsubespA);
+    if (!isDerivedActive && Number(a.idespA) > 0 && Number(a.idsubespA) > 0) {
+        window._animalModalSavedTaxonomy = {
+            protocolId: String(a.idprotA || ''),
+            idespA: Number(a.idespA),
+            idsubespA: Number(a.idsubespA),
+            idcepaA: Number(a.idcepaA || 0),
+            EspeNombreA: a.EspeNombreA,
+            SubEspeNombreA: a.SubEspeNombreA,
+            CepaNombre: a.CepaNombre,
+            Psubanimal: Number(a.PrecioUnit || 0)
+        };
     }
-    const selEsp = document.getElementById('select-especie-modal');
-    const idespA = selEsp && selEsp.value ? selEsp.value : null;
-    let cepaPreselect = a.idcepaA;
-    if (useAllLocalSpecies) {
-        // Evitar preseleccionar cepa del origen (ID distinto en la sede actual).
-        const catSelNow = document.getElementById('select-categoria-modal');
-        const subOk = catSelNow && String(catSelNow.value || '').trim() !== '';
-        cepaPreselect = (subOk && a.idcepaA) ? a.idcepaA : null;
-    }
-    if (idespA) await window.loadCepasForEspecieModal(idespA, cepaPreselect);
+    await window.loadSpeciesForProtocol(a.idprotA, a.idsubespA, {
+        allLocal: useAllLocalSpecies,
+        currentIdCepa: a.idcepaA
+    });
     window.calculateAnimalTotals?.();
     window.updateResumenNuevoFormulario?.();
     if (statusSel && isDerivedDest && configIncompleta) updateDerivedEstadoEnablement();
@@ -976,6 +980,7 @@ function renderOrderModificationSection(a, sex, cache) {
                     ? `<div class="form-control form-control-sm bg-light">${protLabel}</div><input type="hidden" name="idprotA" value="${a.idprotA || ''}">`
                     : `<input type="text" class="form-control form-control-sm mb-1 bg-light border-0" placeholder="Filtrar protocolo..." onkeyup="window.filterProtocolList(this)">
                 <select id="select-protocol-modal" name="idprotA" class="form-select form-select-sm" onchange="window.handleProtocolChange(this)">
+                    ${!a.idprotA ? '<option value="">— Sin protocolo —</option>' : ''}
                     ${protocolosPedido.map(p => `<option value="${p.idprotA}" data-externo="${p.protocoloexpe}" ${String(a.idprotA) === String(p.idprotA) ? 'selected' : ''}>${formatAdminProtocolOptionLabel(p)}</option>`).join('')}
                 </select>`}
             </div>
@@ -1244,73 +1249,94 @@ window.loadSpeciesForProtocol = async (protId, selectedSubId = null, opts = {}) 
     const selCat = document.getElementById('select-categoria-modal');
     if (!selEsp || !selCat) return;
 
+    const form = document.getElementById('form-animal-full');
+    const gen = (window._animalModalSpeciesLoadGen || 0) + 1;
+    window._animalModalSpeciesLoadGen = gen;
+    const allLocal = !!opts.allLocal;
+    const saved = window._animalModalSavedTaxonomy;
+    const keep = !allLocal && saved && saved.protocolId === String(protId || '') ? saved : null;
+    const instId = (allLocal && window._animalModalCatalogInstId) ||
+        localStorage.getItem('instId') || sessionStorage.getItem('instId') || '';
+    if (form) form.dataset.speciesLoading = '1';
+    window._speciesModalCache = [];
+    selEsp.innerHTML = '<option value="">Cargando especies…</option>';
+    selEsp.disabled = true;
+    selCat.innerHTML = '<option value="">—</option>';
+    selCat.disabled = true;
+    await window.loadCepasForEspecieModal(null);
+
+    let rows = [];
+    let unavailable = false;
     try {
-        const allLocal = !!opts.allLocal;
-        const instId = allLocal
-            ? (window._animalModalCatalogInstId || localStorage.getItem('instId') || sessionStorage.getItem('instId') || '')
-            : (localStorage.getItem('instId') || sessionStorage.getItem('instId') || '');
-        const url = allLocal
-            ? `/animals/protocol-species?all=1&inst=${encodeURIComponent(instId)}`
-            : `/animals/protocol-species?id=${encodeURIComponent(protId)}&inst=${encodeURIComponent(instId)}`;
-        const res = await API.request(url);
-        if (res.status === 'success' && res.data) {
-            const filtered = res.data.filter(s => s.existe != 2);
-            window._speciesModalCache = filtered;
-            if (filtered.length > 0) {
-                const especiesUnicas = [...new Map(filtered.map(s => [s.idespA, { idespA: s.idespA, EspeNombreA: s.EspeNombreA }])).values()];
-                const item = selectedSubId ? filtered.find(s => s.idsubespA == selectedSubId) : null;
-                const needsSelectPrompt = allLocal && !item && selectedSubId != null;
-                const emptyOpt = (allLocal && selectedSubId == null) || needsSelectPrompt
-                    ? `<option value="">${window.txt?.misformularios?.derivacion_seleccione_especie || '— Seleccione especie —'}</option>` : '';
-                selEsp.innerHTML = emptyOpt + especiesUnicas.map(e => `<option value="${e.idespA}">${e.EspeNombreA}</option>`).join('');
-                selCat.innerHTML = `<option value="">${window.txt?.form_animales?.primero_especie || 'Primero seleccione especie...'}</option>`;
-                selCat.disabled = true;
-                if (item) {
-                    selEsp.value = item.idespA;
-                    window.onEspecieModalChange(selEsp, selectedSubId);
-                } else if (allLocal && especiesUnicas.length > 0) {
-                    // En derivación destino puede que la subespecie original no exista en la institución destino.
-                    // Aun así habilitamos una especie local para que categoría/cepa se puedan completar.
-                    selEsp.value = especiesUnicas[0].idespA;
-                    window.onEspecieModalChange(selEsp, null);
-                } else if (!allLocal && filtered.length > 0) {
-                    selEsp.value = filtered[0].idespA;
-                    window.onEspecieModalChange(selEsp, filtered[0].idsubespA);
-                }
-                window.updateSpeciesPrice(selCat);
+        if (allLocal || Number(protId) > 0) {
+            const url = allLocal
+                ? `/animals/protocol-species?all=1&inst=${encodeURIComponent(instId)}`
+                : `/animals/protocol-species?id=${encodeURIComponent(protId)}&inst=${encodeURIComponent(instId)}`;
+            const res = await API.request(url);
+            if (res?.status === 'success' && Array.isArray(res.data)) {
+                rows = res.data.filter(s => Number(s.idespA) > 0 && Number(s.idsubespA) > 0 && Number(s.existe) !== 2);
             } else {
-                selEsp.innerHTML = '<option value="">Sin especies aprobadas</option>';
-                selCat.innerHTML = '<option value="">—</option>';
+                unavailable = true;
             }
         }
-    } catch (e) { console.error(e); }
+    } catch (e) {
+        unavailable = true;
+        console.error(e);
+    }
+    if (gen !== window._animalModalSpeciesLoadGen || !selEsp.isConnected) return;
+
+    if (keep && !rows.some(s => Number(s.idsubespA) === keep.idsubespA)) {
+        rows.push({
+            ...keep,
+            EspeNombreA: keep.EspeNombreA || 'Especie guardada',
+            SubEspeNombreA: (keep.SubEspeNombreA || 'Categoría') + ' (guardada en el pedido)'
+        });
+    }
+    window._speciesModalCache = rows;
+    if (!rows.length) {
+        selEsp.innerHTML = unavailable
+            ? '<option value="">No se pudieron cargar las especies</option>'
+            : '<option value="">Sin especies aprobadas</option>';
+        if (form) delete form.dataset.speciesLoading;
+        return;
+    }
+
+    const especies = [...new Map(rows.map(s => [Number(s.idespA), s.EspeNombreA])).entries()];
+    const initial = rows.find(s => Number(s.idsubespA) === Number(keep?.idsubespA || selectedSubId));
+    const pick = initial || (!allLocal || selectedSubId != null ? rows[0] : null);
+    selEsp.replaceChildren(...(pick ? [] : [new Option('— Seleccione especie —', '')]),
+        ...especies.map(([key, nombre]) => new Option(nombre, String(key))));
+    selEsp.disabled = false;
+    if (pick) {
+        selEsp.value = String(pick.idespA);
+        const cepa = keep ? keep.idcepaA : (initial ? opts.currentIdCepa : null);
+        await window.onEspecieModalChange(selEsp, pick.idsubespA, cepa);
+    }
+    if (gen === window._animalModalSpeciesLoadGen && form) delete form.dataset.speciesLoading;
 };
 
-window.onEspecieModalChange = (selEsp, selectedSubId = null) => {
+window.onEspecieModalChange = (selEsp, selectedSubId = null, currentIdCepa = null) => {
     const idespA = selEsp && selEsp.value ? selEsp.value : null;
     const selCat = document.getElementById('select-categoria-modal');
     if (!selCat) return;
     selCat.innerHTML = '<option value="">—</option>';
     selCat.disabled = true;
-    if (!idespA) {
-        window.loadCepasForEspecieModal(null);
-        window.updateResumenNuevoFormulario?.();
-        return;
-    }
+    if (!idespA) return window.updateSpeciesPrice(selCat, currentIdCepa);
     const cache = window._speciesModalCache || [];
     const categorias = cache.filter(s => s.idespA == idespA);
     if (categorias.length > 0) {
         selCat.disabled = false;
-        selCat.innerHTML = categorias.map(s => `
-            <option value="${s.idsubespA}" data-price="${s.Psubanimal || 0}" ${selectedSubId == s.idsubespA ? 'selected' : ''}>${s.SubEspeNombreA}</option>
-        `).join('');
-        if (selectedSubId) selCat.value = selectedSubId;
+        selCat.replaceChildren(...categorias.map(s => {
+            const opt = new Option(s.SubEspeNombreA, String(s.idsubespA));
+            opt.dataset.price = String(s.Psubanimal || 0);
+            return opt;
+        }));
+        if (selectedSubId) selCat.value = String(selectedSubId);
     }
-    window.updateSpeciesPrice(selCat);
-    window.loadCepasForEspecieModal(idespA);
+    return window.updateSpeciesPrice(selCat, currentIdCepa);
 };
 
-window.updateSpeciesPrice = (select) => {
+window.updateSpeciesPrice = (select, currentIdCepa = null) => {
     const sel = select || document.getElementById('select-categoria-modal');
     const selected = sel && sel.options[sel.selectedIndex];
     const priceUnit = document.getElementById('price-unit-modal');
@@ -1343,8 +1369,9 @@ window.updateSpeciesPrice = (select) => {
     window.calculateAnimalTotals();
     const idespA = document.getElementById('select-especie-modal');
     const idespVal = idespA && idespA.value ? idespA.value : null;
-    if (idespVal) window.loadCepasForEspecieModal(idespVal); else if (document.getElementById('select-cepa-modal')) window.loadCepasForEspecieModal(null);
+    const cepas = window.loadCepasForEspecieModal(idespVal, currentIdCepa);
     window.updateResumenNuevoFormulario?.();
+    return cepas;
 };
 
 window.loadCepasForEspecieModal = async (idespA, currentIdCepa = null) => {
@@ -1360,6 +1387,11 @@ window.loadCepasForEspecieModal = async (idespA, currentIdCepa = null) => {
     const sel = document.getElementById('select-cepa-modal');
     const help = document.getElementById('cepa-modal-help');
     if (!sel) return;
+    const form = document.getElementById('form-animal-full');
+    const selectedProtocol = form?.elements.namedItem('idprotA')?.value || '';
+    const saved = window._animalModalSavedTaxonomy;
+    const keep = saved && saved.protocolId === selectedProtocol
+        && String(saved.idsubespA) === document.getElementById('select-categoria-modal')?.value ? saved : null;
 
     sel.dataset.cepaLoading = '1';
     try {
@@ -1378,8 +1410,11 @@ window.loadCepasForEspecieModal = async (idespA, currentIdCepa = null) => {
             : `/animals/cepas?inst=${encodeURIComponent(instId)}&idespA=${encodeURIComponent(idespA)}`;
         const res = await API.request(cepasUrl);
         if (stale()) return;
-        const list = (res && res.status === 'success' && Array.isArray(res.data)) ? res.data : [];
+        const list = (res && res.status === 'success' && Array.isArray(res.data)) ? [...res.data] : [];
         sel.innerHTML = '';
+        if (keep && keep.idcepaA > 0 && !list.some(c => Number(c.idcepaA) === keep.idcepaA)) {
+            list.push({ idcepaA: keep.idcepaA, CepaNombreA: (keep.CepaNombre || 'Cepa') + ' (guardada en el pedido)' });
+        }
         if (list.length > 0) {
             window._animalModalCepasRequired = true;
             sel.disabled = false;
@@ -1390,9 +1425,11 @@ window.loadCepasForEspecieModal = async (idespA, currentIdCepa = null) => {
                 opt.text = c.CepaNombreA;
                 sel.appendChild(opt);
             });
-            if (currentIdCepa) {
-                const hasOpt = Array.from(sel.options).some((o) => String(o.value) === String(currentIdCepa));
-                if (hasOpt) sel.value = String(currentIdCepa);
+            const selectedCepa = currentIdCepa ?? keep?.idcepaA;
+            if (selectedCepa && Array.from(sel.options).some(o => o.value === String(selectedCepa))) {
+                sel.value = String(selectedCepa);
+            } else if (keep?.idcepaA === 0) {
+                sel.options[0].text = 'Sin cepa (guardado en el pedido)';
             }
             if (help) help.textContent = t.cepa_help || 'Si existen Cepa/Stock/Raza configuradas para esta categoría, debe seleccionar una.';
         } else {
@@ -1407,7 +1444,12 @@ window.loadCepasForEspecieModal = async (idespA, currentIdCepa = null) => {
         window._animalModalCepasRequired = false;
         sel.disabled = true;
         sel.innerHTML = `<option value="0">-</option>`;
-        if (help) help.textContent = t.no_cepa_disponible || 'No hay Cepa/Stock/Raza a seleccionar.';
+        if (keep?.idcepaA > 0) {
+            sel.replaceChildren(new Option(keep.CepaNombre || 'Cepa guardada', String(keep.idcepaA)));
+            if (help) help.textContent = 'Se conserva la cepa guardada en el pedido.';
+        } else if (help) {
+            help.textContent = t.no_cepa_disponible || 'No hay Cepa/Stock/Raza a seleccionar.';
+        }
     } finally {
         if (!stale()) delete sel.dataset.cepaLoading;
     }
@@ -1473,6 +1515,10 @@ window.saveFullAnimalForm = async (e) => {
         const espModalEl = document.getElementById('select-especie-modal');
         const catSel = document.getElementById('select-categoria-modal');
         const cepaSel = document.getElementById('select-cepa-modal');
+        if (e.target.dataset.speciesLoading === '1') {
+            window.Swal.fire('Cargando especies', 'Esperá a que se complete la carga antes de guardar.', 'info');
+            return;
+        }
         if (espModalEl && !(String(espModalEl.value || '').trim())) {
             window.Swal.fire(
                 fa.debe_seleccionar_cepa_titulo || 'Falta información',
@@ -1498,7 +1544,11 @@ window.saveFullAnimalForm = async (e) => {
             return;
         }
         const hasCepas = animalModalHasCepaChoices();
-        if (hasCepas && cepaSel && String(cepaSel.value || '0') === '0') {
+        const saved = window._animalModalSavedTaxonomy;
+        const conservesSavedWithoutCepa = saved?.idcepaA === 0
+            && saved.protocolId === String(fd.get('idprotA') || '')
+            && String(saved.idsubespA) === catSel?.value;
+        if (hasCepas && cepaSel && String(cepaSel.value || '0') === '0' && !conservesSavedWithoutCepa) {
             window.Swal.fire(
                 fa.debe_seleccionar_cepa_titulo || 'Falta información',
                 fa.debe_seleccionar_cepa_texto || 'Debe seleccionar una Cepa/Stock/Raza.',

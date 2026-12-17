@@ -75,7 +75,7 @@
         import { checkUrlParamsAndOpen } from '../../dist/js/components/UrlRouter.js';
         import { loadLanguage, translatePage } from '../../dist/js/utils/i18n.js?v=20260703';
         // Lógica administrativa de usuarios. Cambiar ?v=5 si hace falta forzar recarga (cache-bust).
-        import { initUsuariosPage } from '../../dist/js/pages/admin/usuarios.js?v=20261112e';
+        import { initUsuariosPage } from '../../dist/js/pages/admin/usuarios.js?v=20261209a';
 
 
         showLoader();
@@ -260,7 +260,7 @@
                     <p class="text-muted small" data-i18n="admin_usuarios.ayuda_seccion2_texto">Haga clic sobre cualquier fila de la tabla para abrir la ventana de edición:</p>
                     <ul class="small mb-0">
                         <li><strong data-i18n="admin_usuarios.ayuda_datos_personales">Datos Personales:</strong> <span data-i18n="admin_usuarios.ayuda_datos_li">Puede actualizar Nombre, Apellido, Email, Celular y asignar un Departamento.</span></li>
-                        <li><strong data-i18n="admin_usuarios.ayuda_seguridad">Seguridad:</strong> <span data-i18n="admin_usuarios.ayuda_seguridad_li">El botón amarillo permite resetear la contraseña del usuario a 12345678.</span></li>
+                        <li><strong data-i18n="admin_usuarios.ayuda_seguridad">Seguridad:</strong> <span data-i18n="admin_usuarios.ayuda_seguridad_li">Los perfiles autorizados pueden enviar un enlace de recuperación al correo registrado.</span></li>
                         <li><strong data-i18n="admin_usuarios.ayuda_historial">Historial Dinámico:</strong> <span data-i18n="admin_usuarios.ayuda_historial_li">En la parte inferior de la ficha verá los Protocolos y Formularios vinculados a ese usuario.</span></li>
                     </ul>
                 </section>

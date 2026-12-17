@@ -152,6 +152,10 @@ function puedeEliminarUsuariosAdminSede() {
     return r === 1 || r === 2;
 }
 
+function canRequestAdminRecovery() {
+    return [1, 2].includes(getAdminSessionRole());
+}
+
 function escapeHtmlAttr(str) {
     const s = String(str == null ? '' : str);
     return s.split('&').join('&amp;').split('"').join('&quot;').split('<').join('&lt;');
@@ -446,8 +450,10 @@ function buildModalHtml(opts) {
     html += '<div class="mt-4 d-flex gap-2 flex-wrap">';
     html += '<button type="button" class="btn btn-success btn-sm fw-bold px-4 uppercase" onclick="saveUserData(' + (u.IdUsrA || '') + ')">' + (t && t.btn_guardar_cambios ? t.btn_guardar_cambios : 'Guardar Cambios') + '</button>';
     html += '<button type="button" class="btn btn-outline-info btn-sm fw-bold px-3 uppercase" onclick="window.openMensajeriaComposeAUsuario(' + (u.IdUsrA || '') + ')"><i class="bi bi-chat-dots me-1"></i>' + (t && t.btn_enviar_mensaje ? t.btn_enviar_mensaje : 'Mensaje interno') + '</button>';
-    html += '<button type="button" class="btn btn-warning btn-sm fw-bold px-3 uppercase" onclick="resetPassword(' + (u.IdUsrA || '') + ')">' + (t && t.btn_resetear_clave ? t.btn_resetear_clave : 'Resetear Clave') + '</button>';
-    if (t && t.reset_leyenda) html += '<span class="small text-muted align-middle ms-1" title="' + (t.reset_leyenda || '').replace(/"/g, '&quot;') + '"><i class="bi bi-info-circle"></i></span>';
+    if (canRequestAdminRecovery()) {
+        html += '<button type="button" class="btn btn-warning btn-sm fw-bold px-3 uppercase" onclick="resetPassword(' + (u.IdUsrA || '') + ')">' + (t && t.btn_resetear_clave ? t.btn_resetear_clave : 'Enviar enlace de recuperación') + '</button>';
+        if (t && t.reset_leyenda) html += '<span class="small text-muted align-middle ms-1" title="' + escapeHtmlAttr(t.reset_leyenda) + '"><i class="bi bi-info-circle"></i></span>';
+    }
     var tieneDatosEliminar = (protocolos ? protocolos.length : 0) + (formularios ? formularios.length : 0) + (alojamientos ? alojamientos.length : 0) > 0;
     if (puedeEliminar) {
     html += '<button type="button" class="btn btn-outline-dark btn-sm fw-bold px-3 uppercase" onclick="deleteUser(' + (u.IdUsrA || '') + ')" title="' + (t && t.eliminar_leyenda ? t.eliminar_leyenda.replace(/"/g, '&quot;') : 'Solo se puede eliminar si es investigador y no tiene formularios, protocolos ni alojamientos') + '"><i class="bi bi-person-x"></i> ' + (t && t.btn_eliminar ? t.btn_eliminar : 'Eliminar') + '</button>';
@@ -592,6 +598,10 @@ window.saveUserData = async (id) => {
 
 window.resetPassword = async (id) => {
     const t = window.txt?.admin_usuarios;
+    if (!canRequestAdminRecovery()) {
+        alert(t?.reset_no_disponible || 'El usuario puede recuperar su acceso desde «¿Olvidaste tu contraseña?» en el inicio de sesión.');
+        return;
+    }
     if (!confirm(t?.reset_confirm || "¿Enviar un enlace de recuperación al correo registrado?")) return;
     
     // Petición POST sin cuerpo de datos

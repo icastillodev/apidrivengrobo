@@ -174,6 +174,7 @@ class AnimalModel {
                     {$ownerSelect}
                     f.IdUsrA as IdInvestigador, {$subespExpr} as idsubespA,
                     {$cepaExpr} as idcepaA,
+                    e.idespA as idespA,
                     CONCAT(pe.ApellidoA, ' ', pe.NombreA) as Investigador,
                     pe.EmailA as EmailInvestigador, pe.CelularA as CelularInvestigador,
                     COALESCE(tf.nombreTipo, '—') as TipoNombre,
@@ -821,6 +822,7 @@ public function updateStatus($data) {
                                             f.fechainicioA as oldInicio,
                                             f.fecRetiroA as oldRetiro,
                                             f.idsubespA as oldIdSubesp,
+                                            f.idcepaA as oldIdCepa,
                                             (SELECT machoA FROM sexoe WHERE idformA = f.idformA LIMIT 1) as oldMacho,
                                             (SELECT hembraA FROM sexoe WHERE idformA = f.idformA LIMIT 1) as oldHembra,
                                             (SELECT indistintoA FROM sexoe WHERE idformA = f.idformA LIMIT 1) as oldIndistinto,
@@ -992,7 +994,14 @@ public function updateStatus($data) {
                 $stmtFormInst->execute([$id]);
                 $instTrabajo = (int)$stmtFormInst->fetchColumn();
             }
-            if ($instTrabajo > 0 && !empty($idSubesp) && (string)$idSubesp !== '0') {
+            // Conservar la clasificación histórica exacta del pedido, incluso si
+            // la cepa dejó de ofrecerse para pedidos nuevos.
+            $keepsLocalTaxonomy = !$esRedActiva
+                && (int)$idSubesp > 0
+                && (int)$idSubesp === (int)($old['oldIdSubesp'] ?? 0)
+                && (int)$idCepa === (int)($old['oldIdCepa'] ?? 0)
+                && (int)$newProt === (int)$oldProt;
+            if (!$keepsLocalTaxonomy && $instTrabajo > 0 && !empty($idSubesp) && (string)$idSubesp !== '0') {
                 $hasEnabledCepas = count($this->listCepasSeleccionablesModal((int)$idSubesp, $instTrabajo)) > 0;
                 if ($hasEnabledCepas && empty($idCepa)) {
                     throw new \Exception("Debe seleccionar una cepa.");
