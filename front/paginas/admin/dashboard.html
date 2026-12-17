@@ -44,6 +44,10 @@
         </div>
 
         <div class="container-fluid px-0 mb-4">
+            <div id="default-pass-reminder" class="alert alert-warning d-none mb-3 small" role="status">
+                <span data-i18n="dashboard.pass_insegura">Usás la contraseña predeterminada. Te recomendamos cambiarla para proteger tu cuenta.</span>
+                <button type="button" id="change-default-pass" class="btn btn-link btn-sm alert-link" data-i18n="dashboard.cambio_pass">Cambiar contraseña</button>
+            </div>
             <div class="row g-3" id="dashboard-noticias-mount"></div>
         </div>
 
@@ -88,11 +92,11 @@
         <div class="modal-dialog modal-dialog-centered">
             <div class="modal-content border-0 shadow-lg" style="border-radius: 12px; overflow: hidden;">
                 <div class="modal-header bg-danger text-white py-3">
-                    <h5 class="modal-title fw-bold"><i class="bi bi-shield-lock-fill me-2"></i><span data-i18n="dashboard.modal_titulo">Seguridad de Cuenta Requerida</span></h5>
+                    <h5 class="modal-title fw-bold"><i class="bi bi-shield-lock-fill me-2"></i><span data-i18n="dashboard.modal_titulo">Seguridad de la cuenta</span></h5>
                     <button type="button" class="btn-close btn-close-white d-none" id="btn-close-security-modal" aria-label="Close"></button>
                 </div>
                 <div class="modal-body p-4 bg-light">
-                    <p class="text-muted small mb-4" data-i18n="dashboard.modal_desc">Para continuar utilizando el sistema de forma segura, es obligatorio actualizar la siguiente información.</p>
+                    <p class="text-muted small mb-4" data-i18n="dashboard.modal_desc">Revisá tus datos de acceso.</p>
                     <form id="form-security-check">
                         
                         <div id="sec-pass-container" class="d-none mb-3 p-3 bg-white border border-danger rounded">
@@ -126,7 +130,7 @@
         import { API } from '../../dist/js/api.js';
         import { initMenu } from '../../dist/js/components/MenuComponent.js?v=20261006e';
         import { NotificationManager } from '../../dist/js/NotificationManager.js?v=20260712';
-        import { loadLanguage, translatePage } from '../../dist/js/utils/i18n.js?v=20260712';
+        import { loadLanguage, translatePage } from '../../dist/js/utils/i18n.js?v=20261216-reset4';
         import { ensureFirstRunLanguagePick } from '../../dist/js/utils/firstRunLanguageOnboarding.js';
         
         showLoader();
@@ -160,26 +164,14 @@
                             document.getElementById('sec-email-input').required = true;
                         }
                         
-                        modalSec.show();
-
-                        if (btnCloseSec) {
-                            btnCloseSec.onclick = () => {
-                                modalSec.hide();
-                            };
+                        const reminder = document.getElementById('default-pass-reminder');
+                        if (secRes.needsPass) {
+                            reminder.classList.remove('d-none');
+                            document.getElementById('change-default-pass').onclick = () => modalSec.show();
                         }
-                        if (btnContinueDefault) {
-                            btnContinueDefault.onclick = () => {
-                                modalSec.hide();
-                                const d = window.txt?.dashboard;
-                                Swal.fire({
-                                    icon: 'info',
-                                    title: d?.swal_continuaste || 'Continuaste con clave temporal',
-                                    text: d?.swal_volvera_pedir || 'Te lo volveremos a pedir al próximo ingreso.',
-                                    timer: 2200,
-                                    showConfirmButton: false
-                                });
-                            };
-                        }
+                        if (secRes.needsEmail) modalSec.show();
+                        if (btnCloseSec) btnCloseSec.onclick = () => modalSec.hide();
+                        if (btnContinueDefault) btnContinueDefault.onclick = () => modalSec.hide();
 
                         document.getElementById('form-security-check').onsubmit = async (e) => {
                             e.preventDefault();
@@ -199,6 +191,7 @@
 
                             const upRes = await API.request('/auth/update-security', 'POST', payload);
                             if (upRes.status === 'success') {
+                                if (secRes.needsPass && pass !== '12345678') reminder.classList.add('d-none');
                                 modalSec.hide();
                                 Swal.fire(d?.swal_listo || '¡Listo!', d?.swal_cuenta_asegurada || 'Tu cuenta ha sido asegurada exitosamente.', 'success');
                             } else {

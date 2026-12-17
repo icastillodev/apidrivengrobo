@@ -2,8 +2,8 @@
 let busy = false;
 
 async function labels() {
-    if (window.txt?.admin_usuarios?.reset_copy) return window.txt.admin_usuarios;
-    const { es } = await import('./i18n/es.js?v=20261216-reset3');
+    if (window.txt?.admin_usuarios?.reset_password_label) return window.txt.admin_usuarios;
+    const { es } = await import('./i18n/es.js?v=20261216-reset4');
     return es.admin_usuarios;
 }
 
@@ -50,7 +50,7 @@ export async function resetUserPassword(api, endpoint, account) {
         let res;
         try {
             res = await api.request(endpoint + '?id=' + encodeURIComponent(id), 'POST', {
-                action: 'private_link', username, email, sendEmail: choice.value.sendEmail
+                action: 'set_password', username, email, sendEmail: choice.value.sendEmail
             });
         } catch { res = null; }
         if (res?.reset === false) {
@@ -58,42 +58,21 @@ export async function resetUserPassword(api, endpoint, account) {
             return await swal.fire({ icon: 'error', titleText: t.reset_no_change, text: why });
         }
         if (res?.status !== 'success' || res.reset !== true || Number(res.userId) !== Number(id)
-            || !res.temporaryPassword || (!res.emailSent && !res.resetUrl)) {
+            || res.username !== username || !res.password) {
             return await swal.fire({ icon: 'warning', titleText: t.reset_unknown, text: t.reset_check });
         }
         const result = document.createElement('div');
-        line(result, 'strong', username + ' · #' + id, 'd-block text-break mb-3');
-        const box = line(result, 'div', '', 'rounded border bg-light py-3 mb-3');
-        line(box, 'div', t.reset_temp, 'small');
-        line(box, 'strong', res.temporaryPassword, 'd-block fs-3 font-monospace user-select-all');
-        if (!res.emailSent) {
-            const copy = line(box, 'button', t.reset_copy, 'btn btn-outline-success mt-3');
-            copy.type = 'button';
-            copy.addEventListener('click', async () => {
-                try {
-                    await navigator.clipboard.writeText(res.resetUrl);
-                    copy.textContent = t.reset_copied;
-                } catch {
-                    // Navegadores sin acceso al portapapeles o con permiso denegado.
-                    const field = line(box, 'textarea', '', 'form-control mt-2');
-                    field.readOnly = true;
-                    field.setAttribute('aria-label', t.reset_copy);
-                    field.value = res.resetUrl;
-                    copy.hidden = true;
-                    field.focus();
-                    field.select();
-                }
-            });
+        const box = line(result, 'div', '', 'rounded bg-light p-3 text-start');
+        line(box, 'div', t.reset_user_label, 'small text-muted');
+        line(box, 'strong', res.username, 'd-block text-break user-select-all');
+        line(box, 'div', t.reset_password_label, 'small text-muted mt-2');
+        line(box, 'strong', res.password, 'd-block fs-5 font-monospace user-select-all');
+        // Solo los problemas de envío requieren otra indicación.
+        if (choice.value.sendEmail && !res.emailSent) {
+            const reason = { invalid: t.reset_missing, limited: t.reset_limited };
+            line(result, 'p', reason[res.delivery] || t.reset_failed, 'small text-danger mt-3 mb-0');
         }
-        const trouble = !res.emailSent && res.delivery !== 'skipped';
-        const sent = { skipped: t.reset_skipped, failed: t.reset_failed, invalid: t.reset_missing, limited: t.reset_limited };
-        line(result, 'p', res.emailSent ? t.reset_sent + ' ' + email : sent[res.delivery] || t.reset_failed,
-            'fw-bold text-break mb-2 ' + (trouble ? 'text-danger' : 'text-success'));
-        line(result, 'p', res.emailSent ? t.reset_share_pass : t.reset_share_both, 'small mb-2');
-        line(result, 'small', t.reset_until + ' ' + new Date(res.expiresAt * 1000).toLocaleTimeString([], {
-            hour: '2-digit', minute: '2-digit'
-        }), 'text-muted');
-        await swal.fire({ icon: trouble ? 'warning' : 'success', titleText: t.reset_ok, html: result, allowEscapeKey: false });
+        await swal.fire({ icon: 'success', titleText: t.reset_ok, html: result });
     } finally {
         busy = false;
     }

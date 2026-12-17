@@ -1,4 +1,4 @@
-import { resetUserPassword } from '../../utils/passwordReset.js?v=20261216-reset3';
+import { resetUserPassword } from '../../utils/passwordReset.js?v=20261216-reset4';
 import { API } from '../../api.js';
 import { showLoader, hideLoader } from '../../components/LoaderComponent.js';
 import { setTbodyLoadingSpinner, setTbodyMessageRow } from '../../utils/tableInlineLoading.js';

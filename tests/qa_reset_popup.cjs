@@ -40,13 +40,13 @@ const fixture = {IdUsrA: 9, Usuario:'usuario', UsrA:'usuario', NombreA:'Usuario'
      const body=route.request().postDataJSON();
      calls++;
      assert.equal(pathname,master?'/api/superadmin/usuarios/reset-pass':'/api/users/reset-pass');
-     assert.equal(body.action,'private_link');
+     assert.equal(body.action,'set_password');
      assert.equal(body.email,fixture.EmailA);
      assert.equal(body.username,fixture.Usuario);
      assert.equal(body.sendEmail,mode!=='skipped');
      if(mode==='network') return route.abort();
      if(mode==='forbidden') return route.fulfill({status:403,json:{status:'error',reset:false,code:mode}});
-     return route.fulfill({json:{status:'success',userId:9,reset:true,temporaryPassword:'12345678',resetUrl:mode==='sent'?undefined:privateUrl,emailSent:mode==='sent',delivery:mode,expiresAt:Math.floor(Date.now()/1000)+1800}});
+     return route.fulfill({json:{status:'success',userId:9,reset:true,password:'12345678',username:fixture.Usuario,emailSent:mode==='sent',delivery:mode}});
     }
     if(pathname==='/api/login'){
      const b=route.request().postDataJSON();
@@ -88,22 +88,18 @@ const fixture = {IdUsrA: 9, Usuario:'usuario', UsrA:'usuario', NombreA:'Usuario'
   await page.locator('.swal2-cancel').click();
   await popup.waitFor({state:'hidden'});
   assert.equal(calls,0);
-  for (const [scenario,message] of [['skipped','Correo no enviado por elección'],['sent','Correo enviado a'],['failed','Falló el envío'],['forbidden','No se cambió'],['network','No se pudo confirmar']]){
+  for (const [scenario,message] of [['skipped','Contraseña restablecida'],['sent','Contraseña restablecida'],['failed','La contraseña se cambió'],['forbidden','No se cambió'],['network','No se pudo confirmar']]){
    mode=scenario;
    await btn.click();
    if(mode!=='skipped') await popup.locator('input.form-check-input').check();
    await confirm.click();
    await popup.getByText(message,{exact:false}).first().waitFor();
    const body=await popup.innerText();
-   assert.equal(body.includes('El correo incluye el usuario, la contraseña y el enlace privado'), mode==='sent');
-   assert.equal(body.includes('12345678'), !['network','forbidden'].includes(mode));
-   assert(!body.includes('Código de un solo uso') && !body.includes(secret));
-   assert.equal(body.includes('Copiar enlace privado'), ['failed','skipped'].includes(mode));
-   if (['failed','skipped'].includes(mode)) {
-    await popup.getByText('Copiar enlace privado').click();
-    await popup.getByText('Enlace copiado').waitFor();
-    assert.equal(await page.evaluate(()=>window.copied),privateUrl);
-   }
+   const changed=['skipped','sent','failed'].includes(mode);
+   assert.equal(body.includes('12345678'),changed);
+   if(changed) assert(body.includes(fixture.Usuario));
+   assert(!/código|enlace|vence|temporal/i.test(body));
+   assert.equal(body.includes('no se pudo enviar el aviso'),mode==='failed');
    assert(await popup.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'desborde horizontal');
    await confirm.click();
    await popup.waitFor({state:'hidden'});
@@ -111,6 +107,7 @@ const fixture = {IdUsrA: 9, Usuario:'usuario', UsrA:'usuario', NombreA:'Usuario'
   assert.equal(calls,5);
   assert.deepEqual(errors,[]);
   console.log('PASS',master?'global móvil':'sede escritorio','cancelación, aviso enviado, omitido, fallido, permisos y red');
+  // Los enlaces enviados antes del cambio todavía deben poder usarse hasta su vencimiento.
   await page.goto(privateUrl);
   const submit=page.locator('#login-form button[type="submit"]');
   await page.waitForFunction(()=>document.getElementById('username')?.value==='usuario');
@@ -140,6 +137,35 @@ const fixture = {IdUsrA: 9, Usuario:'usuario', UsrA:'usuario', NombreA:'Usuario'
   assert.equal(await inputs.count(),0);
   assert.deepEqual(errors,[]);
   console.log('PASS ingreso por enlace, campos, cambio obligatorio, sin código y bloqueo sin enlace');
+  for (const folder of (master?['admin']:['panel','usuario'])) {
+   const pagePath='/paginas/'+folder+'/dashboard.html';
+   const html=fs.readFileSync(path.join(front,pagePath),'utf8');
+   const start=html.indexOf('const secRes = await API.request');
+   const end=html.indexOf(folder==='admin'?'if (instId) {':'if (window.txt) {',start);
+   assert(start>0 && end>start);
+   await page.goto('https://qa.test'+pagePath);
+   await page.evaluate(()=>{document.body.classList.add('gecko-loaded')});
+   await page.addScriptTag({content:'(async()=>{const API={request:async()=>({status:"success",needsPass:true,needsEmail:false})};'+html.slice(start,end)+'})();'});
+   const reminder=page.locator('#default-pass-reminder');
+   const modal=page.locator('#modal-security-check');
+   await reminder.waitFor();
+   assert(!await modal.isVisible());
+   await page.locator('#change-default-pass').click();
+   await modal.waitFor();
+   await page.locator('#btn-continue-default-pass').click();
+   await modal.waitFor({state:'hidden'});
+   assert(await reminder.isVisible());
+   assert(!await popup.isVisible());
+   await page.locator('#change-default-pass').click();
+   await modal.waitFor();
+   await page.locator('#sec-new-pass').fill('solo-prueba-nueva');
+   await page.locator('#sec-confirm-pass').fill('solo-prueba-nueva');
+   await page.locator('#form-security-check button[type=submit]').click();
+   await reminder.waitFor({state:'hidden'});
+   await modal.waitFor({state:'hidden'});
+   assert.deepEqual(errors,[]);
+   console.log('PASS',folder,'ingreso sin bloqueo, cambio voluntario y cierre');
+  }
   await page.close();
  }
  } finally {await browser.close()}
