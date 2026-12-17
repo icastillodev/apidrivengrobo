@@ -31,6 +31,25 @@ function escapeHtml(v) {
         .replace(/'/g, '&#39;');
 }
 
+function renderCupoPorSede(rows, usados, tramite, red) {
+    const aviso = '<div class="form-text">El saldo corresponde a todo el protocolo. El registro de una sede puede mostrar menos pedidos.</div>';
+    if (!rows.some(r => r.cupoSede)) return red ? aviso : '';
+    const sedes = rows.filter(r => r.cupoSede && (r.cupoSede.entregados || r.cupoSede.tramite));
+    const suma = key => sedes.reduce((n, r) => n + Number(r.cupoSede[key]), 0);
+    if (suma('entregados') !== usados || suma('tramite') !== tramite) {
+        return aviso + '<div class="text-warning-emphasis small" role="status">El detalle por sede no coincide con el total. Actualizá la ficha y verificá los pedidos antes de modificar el cupo.</div>';
+    }
+    if (!red && sedes.length < 2) return '';
+    if (!sedes.length) return aviso;
+    return `<div class="border rounded p-2 mt-2 bg-body-tertiary">
+        <strong class="small">Cupo compartido entre instituciones</strong>
+        <div class="table-responsive"><table class="table table-sm small mb-0 mt-1">
+        <thead><tr><th>Institución</th><th class="text-end">Entregados</th><th class="text-end">En trámite</th></tr></thead>
+        <tbody>${sedes.map(r => `<tr><th scope="row">${escapeHtml(String(r.NombreInst || 'Sin nombre').toUpperCase())}</th><td class="text-end">${Number(r.cupoSede.entregados)}</td><td class="text-end">${Number(r.cupoSede.tramite)}</td></tr>`).join('')}</tbody>
+        <tfoot class="fw-bold"><tr><th>Total del protocolo</th><td class="text-end">${usados}</td><td class="text-end">${tramite}</td></tr></tfoot>
+        </table></div>${aviso}</div>`;
+}
+
 function validateProtocolAttachmentInput(file) {
     if (!file) return { ok: true };
     const MAX = 5 * 1024 * 1024;
@@ -771,6 +790,7 @@ window.openProtocolModal = async (p = null) => {
                     <span id="saldo-animales-display" class="fw-bold ${saldo <= 0 ? 'text-danger' : 'text-success'}">${saldo}</span>
                 </div>
                 <div class="col-12">
+                    ${renderCupoPorSede(networkStatusRows, usados, enTramite, redApprovedCount > 0 || !isLocalProtocol)}
                     <div id="cupo-equation-display" class="form-text small mb-0">${
                         (txtProt.hint_cupo_cuenta || '{a} = {e} entregados + {t} en trámite + {s} saldo')
                             .replace('{a}', String(totalAprob))

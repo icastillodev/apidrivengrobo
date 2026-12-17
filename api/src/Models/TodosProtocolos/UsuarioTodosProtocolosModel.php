@@ -98,6 +98,40 @@ class UsuarioTodosProtocolosModel {
                 (SELECT CONCAT(d.NombreDeptoA, IF(o.NombreOrganismoSimple IS NOT NULL, CONCAT(' - [', o.NombreOrganismoSimple, ']'), '')) FROM protdeptor pd JOIN departamentoe d ON pd.iddeptoA = d.iddeptoA LEFT JOIN organismoe o ON d.organismopertenece = o.IdOrganismo WHERE pd.idprotA = p.idprotA LIMIT 1) as DeptoFormat";
     }
 
+    // Solo listas previamente autorizadas (propios y locales), nunca el catálogo de red.
+    private function conCupoPorSede(array $rows): array {
+        $ids = array_unique(array_map('intval', array_column($rows, 'idprotA')));
+        $porProtocolo = [];
+        foreach (array_chunk($ids, 500) as $grupo) {
+            $marcas = implode(',', array_fill(0, count($grupo), '?'));
+            $stmt = $this->db->prepare("SELECT pf.idprotA, i.NombreInst,
+                       SUM(CASE WHEN f.estado = 'Entregado' THEN s.totalA ELSE 0 END) AS entregados,
+                       SUM(s.totalA) AS comprometidos
+                FROM protformr pf
+                JOIN formularioe f ON f.idformA = pf.idformA
+                JOIN sexoe s ON s.idformA = f.idformA
+                LEFT JOIN institucion i ON i.IdInstitucion = f.IdInstitucion
+                WHERE pf.idprotA IN ($marcas)
+                  AND (f.estado IS NULL OR LOWER(TRIM(f.estado)) <> 'suspendido')
+                GROUP BY pf.idprotA, f.IdInstitucion, i.NombreInst
+                HAVING SUM(s.totalA) > 0
+                ORDER BY pf.idprotA, i.NombreInst");
+            $stmt->execute($grupo);
+            foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                $porProtocolo[(int)$r['idprotA']][] = [
+                    'sede' => $r['NombreInst'] ?: 'Sin sede',
+                    'entregados' => (int)$r['entregados'],
+                    'tramite' => max(0, (int)$r['comprometidos'] - (int)$r['entregados'])
+                ];
+            }
+        }
+        foreach ($rows as &$row) {
+            $row['CupoPorSede'] = $porProtocolo[(int)$row['idprotA']] ?? [];
+        }
+        unset($row);
+        return $rows;
+    }
+
     // 1. MIS PROTOCOLOS (muestra todos los protocolos del usuario, sin filtrar por estado)
     public function getMyProtocols($instId, $userId) {
         $fields = $this->getCommonFields();
@@ -146,7 +180,7 @@ class UsuarioTodosProtocolosModel {
         $stmt = $this->db->prepare($sql);
         // Solo pasamos userId, ya no instId
         $stmt->execute([$userId]);
-        return $stmt->fetchAll(PDO::FETCH_ASSOC);
+        return $this->conCupoPorSede($stmt->fetchAll(PDO::FETCH_ASSOC));
     }
 
     // 2. INSTITUCIÓN ACTUAL
@@ -180,7 +214,7 @@ class UsuarioTodosProtocolosModel {
         
         $stmt = $this->db->prepare($sql);
         $stmt->execute([$instId, $instId, $instId]);
-        return $stmt->fetchAll(PDO::FETCH_ASSOC);
+        return $this->conCupoPorSede($stmt->fetchAll(PDO::FETCH_ASSOC));
     }
 
     // 3. RED GLOBAL

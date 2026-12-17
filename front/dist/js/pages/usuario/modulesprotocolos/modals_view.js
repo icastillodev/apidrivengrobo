@@ -26,11 +26,32 @@ function getDeptoDisplay(p) {
     return (deptoDisplay && deptoDisplay.trim() !== '') ? deptoDisplay : '---';
 }
 
+function balanceProtocolo(p) {
+    const usados = Number(p.AnimalesUsados) || 0;
+    const restantes = Number(p.CantidadAniA) || 0;
+    const filas = p.CupoPorSede;
+    const global = { usados, restantes, tramite: '—', total: '—', detalle: '' };
+    if (!Array.isArray(filas)) return global;
+    const suma = key => filas.reduce((s, r) => s + Number(r[key]), 0);
+    if (suma('entregados') !== usados) {
+        return { ...global, detalle: '<p role="status">Los pedidos cambiaron. Actualizá la ficha para verificar el saldo por institución.</p>' };
+    }
+    const tramite = suma('tramite');
+    const nombre = v => String(v).toUpperCase().replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+    const detalle = filas.length ? `<div class="mt-2 small" style="break-inside:avoid;margin-top:10px">
+        <strong>Consumo por institución</strong>
+        <table class="table table-sm mb-1" style="width:100%;text-align:right">
+            <thead><tr><th style="text-align:left">Institución</th><th>Entregados</th><th>En trámite</th></tr></thead>
+            <tbody>${filas.map(r => `<tr><th scope="row" style="text-align:left">${nombre(r.sede)}</th><td>${Number(r.entregados)}</td><td>${Number(r.tramite)}</td></tr>`).join('')}</tbody>
+            <tfoot><tr><th style="text-align:left">Total del protocolo</th><td>${usados}</td><td>${tramite}</td></tr></tfoot>
+        </table>
+        El saldo incluye los pedidos de todas las instituciones del protocolo. El registro local puede mostrar solo una parte.
+    </div>` : '';
+    return { usados, restantes, tramite, total: usados + tramite + restantes, detalle };
+}
+
 function buildPdfTemplate(p, species, deptoDisplay) {
-    const usados = parseInt(p.AnimalesUsados) || 0;
-    const saldoActual = parseInt(p.CantidadAniA) || 0;
-    const total = usados + saldoActual;
-    const restantes = saldoActual;
+    const { usados, restantes, tramite, total, detalle } = balanceProtocolo(p);
     const txt = window.txt?.misprotocolos || {};
     const nowIso = new Date().toISOString().split('T')[0];
     const vencido = p.Vencimiento && p.Vencimiento < nowIso;
@@ -82,13 +103,15 @@ function buildPdfTemplate(p, species, deptoDisplay) {
                 <tr>
                     <td style="border:1px solid #ccc; padding:6px;"><strong>Aprobados</strong></td>
                     <td style="border:1px solid #ccc; padding:6px;">${total}</td>
-                    <td style="border:1px solid #ccc; padding:6px;"><strong>Usados</strong></td>
+                    <td style="border:1px solid #ccc; padding:6px;"><strong>Entregados</strong></td>
                     <td style="border:1px solid #ccc; padding:6px;">${usados}</td>
                     <td style="border:1px solid #ccc; padding:6px;"><strong>Disponibles</strong></td>
                     <td style="border:1px solid #ccc; padding:6px;">${restantes}</td>
                 </tr>
             </table>
 
+            <div>En trámite: ${tramite}</div>
+            ${detalle}
             <h4 style="margin:14px 0 8px;">Especies autorizadas</h4>
             <table style="width:100%; border-collapse:collapse;">
                 <thead>
@@ -224,10 +247,7 @@ export async function viewProtocol(id) {
 
     // --- CÁLCULO DE ANIMALES ---
     // p.AnimalesUsados viene del SQL (Suma de totalA de formularios entregados)
-    const usados = parseInt(p.AnimalesUsados) || 0; 
-    const saldoActual = parseInt(p.CantidadAniA) || 0;
-    const total = usados + saldoActual; // Aprobados inicialmente
-    const restantes = saldoActual;
+    const { usados, restantes, tramite, total, detalle } = balanceProtocolo(p);
     
     let colorRestante = "text-success";
     if(restantes <= 0) colorRestante = "text-danger fw-bold";
@@ -468,25 +488,32 @@ export async function viewProtocol(id) {
             <div class="col-md-12">
                 <label class="small text-muted fw-bold d-block mb-2">BALANCE DE ANIMALES (GLOBAL)</label>
                 <div class="row text-center g-2">
-                    <div class="col-4">
+                    <div class="col-6 col-md-3">
                         <div class="border rounded p-2 bg-white">
                             <div class="small text-muted">APROBADOS</div>
                             <div class="fs-5 fw-bold text-primary">${total}</div>
                         </div>
                     </div>
-                    <div class="col-4">
+                    <div class="col-6 col-md-3">
                         <div class="border rounded p-2 bg-white">
-                            <div class="small text-muted">USADOS</div>
+                            <div class="small text-muted">ENTREGADOS</div>
                             <div class="fs-5 fw-bold text-secondary">${usados}</div>
                         </div>
                     </div>
-                    <div class="col-4">
+                    <div class="col-6 col-md-3">
+                        <div class="border rounded p-2 bg-white">
+                            <div class="small text-muted">EN TRÁMITE</div>
+                            <div class="fs-5 text-secondary">${tramite}</div>
+                        </div>
+                    </div>
+                    <div class="col-6 col-md-3">
                         <div class="border rounded p-2 bg-white">
                             <div class="small text-muted">DISPONIBLES</div>
                             <div class="fs-5 ${colorRestante}">${restantes}</div>
                         </div>
                     </div>
                 </div>
+                ${detalle}
             </div>
 
             <div class="col-12">
