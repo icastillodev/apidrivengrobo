@@ -187,6 +187,20 @@ public function getSuperAdminByUsername($username) {
     return $stmt->fetch(\PDO::FETCH_ASSOC);
 }
 
+    /** El mismo código no puede ganar dos escrituras, ni sobrevivir a otro reseteo. */
+    public function completeAdminReset(array $account, string $hash): bool
+    {
+        $stmt = $this->db->prepare(
+            'UPDATE usuarioe SET password_secure = ?, two_factor_code = NULL, two_factor_expires = NULL,
+             token_confirmacion = IF(confirmado = 1, NULL, token_confirmacion)
+             WHERE IdUsrA = ? AND IdInstitucion = ? AND BINARY password_secure = BINARY ?
+             AND (SELECT MIN(t.IdTipousrA) FROM tienetipor t WHERE t.IdUsrA = usuarioe.IdUsrA) = ?'
+        );
+        $stmt->execute([$hash, $account['IdUsrA'], $account['IdInstitucion'],
+            $account['password_secure'], $account['role']]);
+        return $stmt->rowCount() === 1;
+    }
+
     public function updateActivityMetadata($userId) {
         $sql = "UPDATE actividade SET UltentradaA = NOW(), ActivoA = 1 WHERE IdUsrA = ?";
         $stmt = $this->db->prepare($sql);

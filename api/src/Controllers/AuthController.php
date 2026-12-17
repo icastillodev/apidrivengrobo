@@ -83,7 +83,9 @@ class AuthController {
             $res = $this->service->attemptSuperAdminLogin($data['user'], $data['pass']);
         } else {
             $clientInstId = isset($data['instId']) ? (int) $data['instId'] : 0;
-            $res = $this->service->authenticate($data['user'], $data['pass'], $data['instSlug'], $clientInstId > 0 ? $clientInstId : null);
+            $change = is_array($data['temporaryChange'] ?? null) ? $data['temporaryChange'] : [];
+            $res = $this->service->authenticate($data['user'], $data['pass'], $data['instSlug'],
+                $clientInstId > 0 ? $clientInstId : null, $change);
         }
 
         // El correo puede fallar después de validar la contraseña. No es un intento fallido de acceso.
@@ -104,6 +106,17 @@ class AuthController {
                 $out['code'] = $res['code'];
             }
             echo json_encode($out);
+            exit;
+        }
+
+        // La clave temporal nunca entrega una sesión ni borra intentos fallidos.
+        // Con la nueva clave se vuelve al login habitual, incluido el 2FA que corresponda.
+        if (in_array($res['status'], ['reset_required', 'reset_complete'], true)) {
+            if ($res['status'] === 'reset_complete') {
+                Auditoria::logManual($this->db, $res['userId'], 'PASSWORD_RESET', 'usuarioe', 'Completó el cambio de clave temporal.');
+            }
+            header('Cache-Control: no-store');
+            echo json_encode(['status' => $res['status']]);
             exit;
         }
 

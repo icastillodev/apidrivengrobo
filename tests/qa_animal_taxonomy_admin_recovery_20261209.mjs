@@ -83,28 +83,26 @@ assert.match(strain.options[0].text, /guardado/);
 console.log('PASS taxonomía guardada, catálogo vacío o error, sin cepa, y cambio de protocolo');
 
 let role = 4;
-let requests = 0;
-let confirmations = 0;
-let notices = 0;
 const permissionWindow = {};
+const resetCalls = [];
 const permissionCtx = vm.createContext({
     window: permissionWindow,
     sessionStorage: { getItem: () => role },
     localStorage: { getItem: () => null },
-    API: { request: async () => { requests++; return { status: 'success' }; } },
-    confirm: () => { confirmations++; return true; },
-    alert: () => { notices++; }
+    API: {},
+    resetUserPassword: (_, endpoint, account) => resetCalls.push({endpoint, account})
 });
 vm.runInContext(section(users, 'function getAdminSessionRole()', 'function escapeHtmlAttr') +
     section(users, 'window.resetPassword = async (id)', 'window.openMensajeriaComposeAUsuario ='), permissionCtx);
-for (const denied of [3,4,5,6]) {
-    role = denied;
-    await permissionWindow.resetPassword(1);
+for (const actor of [1,2,3,4,5,6]) {
+    role = actor;
+    for (const target of [1,2,3,4,5,6]) {
+        permissionCtx.target = target;
+        vm.runInContext('recoveryAccount = { id: 9, role: target }', permissionCtx);
+        await permissionWindow.resetPassword(9);
+        const call = resetCalls.pop();
+        assert.equal(call.endpoint, '/users/reset-pass');
+        assert.equal(!!call.account, actor === 1 ? target !== 1 : actor === 2 && target > 2);
+    }
 }
-assert.deepEqual([requests, confirmations, notices], [0,0,4]);
-for (const allowed of [1,2]) {
-    role = allowed;
-    await permissionWindow.resetPassword(1);
-}
-assert.deepEqual([requests, confirmations, notices], [2,2,6]);
-console.log('PASS recuperación disponible solo para los roles 1 y 2');
+console.log('PASS roles de origen y destino del reseteo');

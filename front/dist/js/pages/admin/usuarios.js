@@ -1,5 +1,6 @@
 // front/dist/js/pages/admin/usuarios.js
 // v: modal construido por concatenación (sin template literals) + cache-bust
+import { resetUserPassword } from '../../utils/passwordReset.js?v=20261216-reset';
 import { API } from '../../api.js';
 import { Auth } from '../../auth.js';
 import { getCorrectPath } from '../../components/menujs/MenuConfig.js';
@@ -152,8 +153,11 @@ function puedeEliminarUsuariosAdminSede() {
     return r === 1 || r === 2;
 }
 
-function canRequestAdminRecovery() {
-    return [1, 2].includes(getAdminSessionRole());
+let recoveryAccount = null;
+function canRequestAdminRecovery(targetRole) {
+    const role = getAdminSessionRole();
+    const allowed = role === 1 ? [2, 3, 4, 5, 6] : role === 2 ? [3, 4, 5, 6] : [];
+    return allowed.includes(Number(targetRole));
 }
 
 function escapeHtmlAttr(str) {
@@ -450,8 +454,8 @@ function buildModalHtml(opts) {
     html += '<div class="mt-4 d-flex gap-2 flex-wrap">';
     html += '<button type="button" class="btn btn-success btn-sm fw-bold px-4 uppercase" onclick="saveUserData(' + (u.IdUsrA || '') + ')">' + (t && t.btn_guardar_cambios ? t.btn_guardar_cambios : 'Guardar Cambios') + '</button>';
     html += '<button type="button" class="btn btn-outline-info btn-sm fw-bold px-3 uppercase" onclick="window.openMensajeriaComposeAUsuario(' + (u.IdUsrA || '') + ')"><i class="bi bi-chat-dots me-1"></i>' + (t && t.btn_enviar_mensaje ? t.btn_enviar_mensaje : 'Mensaje interno') + '</button>';
-    if (canRequestAdminRecovery()) {
-        html += '<button type="button" class="btn btn-warning btn-sm fw-bold px-3 uppercase" onclick="resetPassword(' + (u.IdUsrA || '') + ')">' + (t && t.btn_resetear_clave ? t.btn_resetear_clave : 'Enviar enlace de recuperación') + '</button>';
+    if (canRequestAdminRecovery(u.IdTipousrA ?? u.IdTipoUsrA)) {
+        html += '<button type="button" class="btn btn-warning btn-sm fw-bold px-3 uppercase" onclick="resetPassword(' + (u.IdUsrA || '') + ')">' + (t && t.btn_resetear_clave ? t.btn_resetear_clave : 'Resetear clave') + '</button>';
         if (t && t.reset_leyenda) html += '<span class="small text-muted align-middle ms-1" title="' + escapeHtmlAttr(t.reset_leyenda) + '"><i class="bi bi-info-circle"></i></span>';
     }
     var tieneDatosEliminar = (protocolos ? protocolos.length : 0) + (formularios ? formularios.length : 0) + (alojamientos ? alojamientos.length : 0) > 0;
@@ -546,6 +550,10 @@ window.openUserModal = async (initial) => {
     var idTipo = u.IdTipousrA != null ? u.IdTipousrA : u.IdTipoUsrA;
     var rolNombre = (rolesMap[idTipo] || rolesMap[Number(idTipo)] || '').trim() || (idTipo != null && idTipo !== '' ? 'Rol ' + idTipo : '—');
     console.log('[usuarios] buildModalHtml...');
+    recoveryAccount = {
+        id: Number(u.IdUsrA), username: String(u.Usuario ?? ''), email: String(u.Correo ?? '').trim(),
+        role: u.IdTipousrA ?? u.IdTipoUsrA
+    };
     content.innerHTML = buildModalHtml({
         u: u,
         t: t,
@@ -597,21 +605,9 @@ window.saveUserData = async (id) => {
 };
 
 window.resetPassword = async (id) => {
-    const t = window.txt?.admin_usuarios;
-    if (!canRequestAdminRecovery()) {
-        alert(t?.reset_no_disponible || 'El usuario puede recuperar su acceso desde «¿Olvidaste tu contraseña?» en el inicio de sesión.');
-        return;
-    }
-    if (!confirm(t?.reset_confirm || "¿Enviar un enlace de recuperación al correo registrado?")) return;
-    
-    // Petición POST sin cuerpo de datos
-    const res = await API.request(`/users/reset-pass?id=${id}`, 'POST');
-    
-    if (res.status === 'success') {
-        alert(res.message || t?.reset_ok || "Enlace enviado al correo registrado.");
-    } else {
-        alert((t?.reset_error || "Error:") + " " + res.message);
-    }
+    const account = recoveryAccount?.id === Number(id) && canRequestAdminRecovery(recoveryAccount.role)
+        ? recoveryAccount : null;
+    return resetUserPassword(API, '/users/reset-pass', account);
 };
 
 window.openMensajeriaComposeAUsuario = async (idUsr) => {

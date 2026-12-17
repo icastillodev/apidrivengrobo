@@ -1,3 +1,4 @@
+import { resetUserPassword } from '../../utils/passwordReset.js?v=20261216-reset';
 import { API } from '../../api.js';
 import { showLoader, hideLoader } from '../../components/LoaderComponent.js';
 import { setTbodyLoadingSpinner, setTbodyMessageRow } from '../../utils/tableInlineLoading.js';
@@ -247,7 +248,7 @@ window.abrirModalEditar = (id) => {
     document.getElementById('IdTipoUsrA').value = parseInt(u.IdTipoUsrA);
     document.getElementById('confirmado').value = u.confirmado;
     document.getElementById('hint-pass').classList.add('d-none');
-    document.getElementById('btn-reset').style.display = "block";
+    document.getElementById('btn-reset').style.display = Number(u.IdTipoUsrA) === 1 ? 'none' : 'block';
     const btnDel = document.getElementById('btn-eliminacion-total');
     btnDel.style.display = id ? 'inline-block' : 'none';
     modalUser.show();
@@ -304,11 +305,11 @@ window.guardarUsuario = async () => {
 };
 
 window.resetPassword = async () => {
-    const id = document.getElementById('IdUsrA').value;
-    if (!confirm("¿Enviar al correo registrado un enlace para elegir una nueva contraseña?")) return;
-    const res = await API.request(`/superadmin/usuarios/reset-pass?id=${id}`, 'POST');
-    if (res.status === 'success') alert(res.message || "Enlace enviado al correo registrado.");
-    else alert(res.message || "No se pudo enviar el enlace.");
+    const id = Number(document.getElementById('IdUsrA').value);
+    const user = pageUsers.find(u => Number(u.IdUsrA) === id);
+    return resetUserPassword(API, '/superadmin/usuarios/reset-pass', user && {
+        id, username: user.UsrA, email: String(user.EmailA ?? '').trim()
+    });
 };
 
 async function exportToExcel() {

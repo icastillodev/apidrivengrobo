@@ -2,6 +2,7 @@
 namespace App\Models\Auth;
 
 use App\Models\Services\MailService;
+use App\Models\User\AdminPasswordReset;
 
 class AuthService {
     private $model;
@@ -41,7 +42,7 @@ class AuthService {
         return $this->model->getInstitucionBySlug($slug);
     }
 
-public function authenticate($user, $pass, $slug, ?int $clientInstId = null) {
+public function authenticate($user, $pass, $slug, ?int $clientInstId = null, array $change = []) {
         // 1. Slug debe seguir siendo válido (URL / pantalla de login).
         $instContext = $this->model->getInstitucionBySlug($slug);
         if (!$instContext) {
@@ -72,7 +73,23 @@ public function authenticate($user, $pass, $slug, ?int $clientInstId = null) {
             ];
         }
 
-        if (!password_verify($pass, $userData['password_secure'])) {
+        $stored = (string)($userData['password_secure'] ?? '');
+        if (str_starts_with($stored, AdminPasswordReset::PREFIX)) {
+            if ((int)$userData['IdInstitucion'] !== $instId || (int)$userData['role'] === 1 || !is_string($pass)) {
+                return ['status' => false, 'code' => 'credenciales_incorrectas', 'message' => 'Credenciales incorrectas'];
+            }
+            $state = AdminPasswordReset::verify($stored, $pass, $change, $userData);
+            if ($state === 'verified') {
+                $hash = password_hash($change['newPassword'], PASSWORD_BCRYPT);
+                $state = $this->model->completeAdminReset($userData, $hash) ? 'reset_complete' : 'reset_invalid';
+            }
+            if ($state === 'reset_required' || $state === 'reset_complete') {
+                return ['status' => $state, 'userId' => (int)$userData['IdUsrA']];
+            }
+            return ['status' => false, 'code' => $state, 'message' => $state === 'reset_expired'
+                ? 'La clave temporal venció. Solicitá otro reseteo.' : 'No se pudo validar la clave o el código.'];
+        }
+        if ($change || !password_verify($pass, $stored)) {
             return [
                 'status' => false,
                 'code' => 'credenciales_incorrectas',

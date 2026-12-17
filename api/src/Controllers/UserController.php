@@ -5,6 +5,8 @@ use App\Models\Admin\UsuarioModel;
 use App\Models\Auth\AuthModel;
 use App\Models\Services\MailService;
 use App\Models\User\UserModel;
+use App\Models\User\AdminPasswordReset;
+use App\Utils\AuthenticationException;
 use App\Models\UserForms\UserFormsModel;
 use App\Utils\Auditoria;
 use App\Utils\MailRateLimiter;
@@ -300,64 +302,27 @@ class UserController {
         exit;
     }
 
-    public function resetPassword() {
+    public function resetPassword(bool $global = false) {
         if (ob_get_length()) ob_clean();
         header('Content-Type: application/json');
+        header('Cache-Control: no-store, private');
         try {
-            $sesion = Auditoria::getDatosSesion();
-            $role = (int)($sesion['role'] ?? 0);
-            $instId = (int)($sesion['instId'] ?? 0);
-            $id = filter_input(INPUT_GET, 'id', FILTER_VALIDATE_INT);
-            if (!in_array($role, [1, 2], true)) {
-                http_response_code(403);
-                throw new \RuntimeException('Sin permisos para solicitar restablecimiento de clave.');
-            }
-            if (!$id || $id <= 0) throw new \InvalidArgumentException('Usuario no válido.');
-
-            $sql = 'SELECT u.IdUsrA, u.IdInstitucion, u.confirmado, p.EmailA, p.NombreA,
-                           i.NombreInst FROM usuarioe u
-                    JOIN personae p ON p.IdUsrA = u.IdUsrA
-                    JOIN institucion i ON i.IdInstitucion = u.IdInstitucion
-                    WHERE u.IdUsrA = ?';
-            $params = [$id];
-            if ($role !== 1) {
-                $sql .= ' AND u.IdInstitucion = ?';
-                $params[] = $instId;
-            }
-            $sql .= ' LIMIT 1';
-            $stmt = $this->db->prepare($sql);
-            $stmt->execute($params);
-            $account = $stmt->fetch(PDO::FETCH_ASSOC);
-            if (!$account) throw new \RuntimeException('Usuario no encontrado en la institución autorizada.');
-            if ((int)$account['confirmado'] !== 1) {
-                throw new \RuntimeException('Cuenta pendiente: debe activar el correo primero.');
-            }
-            $email = trim((string)($account['EmailA'] ?? ''));
-            if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
-                throw new \RuntimeException('El usuario no tiene un correo válido configurado.');
-            }
-
-            $token = bin2hex(random_bytes(32));
-            if (!$this->model->saveResetToken((int)$account['IdUsrA'], $token)) {
-                throw new \RuntimeException('No se pudo preparar el enlace de recuperación.');
-            }
-            $slug = strtolower(trim((string)$account['NombreInst']));
-            $sent = (new MailService())->sendResetPasswordEmail(
-                $email, (string)$account['NombreA'], $token,
-                (string)$account['NombreInst'], $slug
-            );
-            if (!$sent) {
-                $this->db->prepare('UPDATE usuarioe SET token_confirmacion = NULL WHERE IdUsrA = ? AND token_confirmacion = ?')
-                    ->execute([(int)$account['IdUsrA'], $token]);
-                throw new \RuntimeException('No se pudo enviar el correo de recuperación. No se cambió la contraseña.');
-            }
-            Auditoria::logManual($this->db, (int)$sesion['userId'], 'RECOVERY_ADMIN', 'usuarioe',
-                'Solicitó envío de recuperación al correo del usuario ID: ' . (int)$account['IdUsrA']);
-            echo json_encode(['status' => 'success', 'message' => 'Enlace enviado al correo registrado. No se modificó la contraseña.']);
+            $session = Auditoria::getDatosSesion();
+            $input = json_decode(file_get_contents('php://input'), true);
+            $id = (int) filter_input(INPUT_GET, 'id', FILTER_VALIDATE_INT);
+            $out = (new AdminPasswordReset($this->db))->issue($session, $id, is_array($input) ? $input : [], $global);
+        } catch (AuthenticationException $e) {
+            http_response_code(401);
+            $out = ['status' => 'unauthorized', 'reset' => false, 'emailSent' => false, 'code' => 'session'];
+        } catch (\DomainException $e) {
+            http_response_code($e->getCode());
+            $out = ['status' => 'error', 'reset' => false, 'emailSent' => false, 'code' => $e->getMessage(),
+                    'message' => 'No se cambió la clave. Revisá los permisos y volvé a abrir la ficha.'];
         } catch (\Throwable $e) {
-            if (http_response_code() === 200) http_response_code(400);
-            echo json_encode(['status' => 'error', 'message' => $e->getMessage()]);
+            http_response_code(500);
+            $out = ['status' => 'error', 'code' => 'unknown', 'message' => 'No se pudo confirmar el cambio de clave.'];
         }
+        echo json_encode($out);
         exit;
     }
 

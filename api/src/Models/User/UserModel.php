@@ -421,6 +421,48 @@ class UserModel {
         return $stmt->fetch(PDO::FETCH_ASSOC);
     }
 
+    /** La sesión y el rol vigente deben coincidir. Solo el panel global admite otra sede. */
+    public function adminResetTarget(int $actor, int $role, ?int $inst, int $id): ?array
+    {
+        $sql = 'SELECT u.IdUsrA, u.UsrA, u.IdInstitucion, u.password_secure, p.EmailA, i.NombreInst,
+                       (SELECT MIN(t.IdTipousrA) FROM tienetipor t WHERE t.IdUsrA = u.IdUsrA) AS targetRole
+                FROM usuarioe u
+                JOIN institucion i ON i.IdInstitucion = u.IdInstitucion
+                LEFT JOIN personae p ON p.IdUsrA = u.IdUsrA
+                JOIN usuarioe a ON a.IdUsrA = ?
+                JOIN tienetipor r ON r.IdUsrA = a.IdUsrA AND r.IdTipousrA = ?
+                WHERE u.IdUsrA = ? AND (r.IdTipousrA = 1 OR a.IdInstitucion = u.IdInstitucion)';
+        $args = [$actor, $role, $id];
+        if ($inst !== null) {
+            $sql .= ' AND u.IdInstitucion = ?';
+            $args[] = $inst;
+        }
+        $stmt = $this->db->prepare($sql . ' LIMIT 1');
+        $stmt->execute($args);
+        return $stmt->fetch(PDO::FETCH_ASSOC) ?: null;
+    }
+
+    public function writeAdminReset(array $row, int $actor, int $role, string $verifier): bool
+    {
+        // Conservar el enlace de activación de las altas pendientes, pero invalidar
+        // los enlaces de recuperación de cuentas activadas y los códigos de acceso.
+        $stmt = $this->db->prepare(
+            'UPDATE usuarioe u
+             JOIN usuarioe a ON a.IdUsrA = ?
+             JOIN tienetipor r ON r.IdUsrA = a.IdUsrA AND r.IdTipousrA = ?
+             LEFT JOIN personae p ON p.IdUsrA = u.IdUsrA
+             SET u.password_secure = ?, u.two_factor_code = NULL, u.two_factor_expires = NULL,
+                 u.token_confirmacion = IF(u.confirmado = 1, NULL, u.token_confirmacion)
+             WHERE u.IdUsrA = ? AND u.IdInstitucion = ? AND (r.IdTipousrA = 1 OR a.IdInstitucion = u.IdInstitucion)
+             AND BINARY u.password_secure <=> BINARY ? AND BINARY u.UsrA = BINARY ?
+             AND BINARY p.EmailA <=> BINARY ?
+             AND (SELECT MIN(t.IdTipousrA) FROM tienetipor t WHERE t.IdUsrA = u.IdUsrA) = ?'
+        );
+        $stmt->execute([$actor, $role, $verifier, $row['IdUsrA'], $row['IdInstitucion'],
+            $row['password_secure'], $row['UsrA'], $row['EmailA'], $row['targetRole']]);
+        return $stmt->rowCount() === 1;
+    }
+
     public function saveResetToken($userId, $token) {
         // No invalidar el token de activación de una cuenta todavía pendiente.
         $sql = "UPDATE usuarioe SET token_confirmacion = ? WHERE IdUsrA = ? AND confirmado = 1";

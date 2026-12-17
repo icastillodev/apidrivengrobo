@@ -182,7 +182,7 @@ public function list() {
         if ((int)($sesion['role'] ?? 0) !== 1) {
             $this->jsonOut(['status' => 'error', 'message' => 'Acceso restringido al superadministrador.'], 403);
         }
-        (new UserController($this->db))->resetPassword();
+        (new UserController($this->db))->resetPassword(true);
     }
 
     public function checkUsername() {

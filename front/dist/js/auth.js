@@ -368,7 +368,17 @@ async init() {
         });
 
         try {
-            const res = await API.request('/login', 'POST', this.loginPayload());
+            const login = this.loginPayload();
+            const res = await API.request('/login', 'POST', login);
+            if (res?.status === 'reset_required') {
+                window.Swal.close();
+                const { changeTemporaryPassword } = await import('./utils/passwordReset.js?v=20261216-reset');
+                return await changeTemporaryPassword(API, login);
+            }
+            if (res?.code === 'reset_expired') {
+                window.Swal.close();
+                return window.Swal.fire({ icon: 'info', text: window.txt?.admin_usuarios?.reset_expired || res.message });
+            }
             
             if (res?.status === 'success') {
                 window.Swal.close();
