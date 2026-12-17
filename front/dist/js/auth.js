@@ -47,6 +47,8 @@ const translateLoginApiMessage = (message, code) => {
     return (typeof message === 'string' && message.trim() !== '') ? message : 'Error desconocido';
 };
 
+let resetEntry = null;
+
 export const Auth = {
     slug: null,
     tempRemember: false,
@@ -126,8 +128,9 @@ export const Auth = {
         this.syncInstitutionContext();
     },
 
-async init() {
+async init(privateReset = null) {
         try {
+            resetEntry = privateReset;
             this.hydrateSession();
 
             const path = window.location.pathname;
@@ -179,7 +182,7 @@ async init() {
 
             this.captureRedirectFromNextQuery();
             
-            const storedToken = this.getVal('token');
+            const storedToken = resetEntry ? null : this.getVal('token');
             const storedInstNorm = String(this.getVal('NombreInst') || '').trim().toLowerCase();
             const slugNorm = String(this.slug || '').trim().toLowerCase();
 
@@ -370,10 +373,14 @@ async init() {
         try {
             const login = this.loginPayload();
             const res = await API.request('/login', 'POST', login);
-            if (res?.status === 'reset_required') {
+            if (res?.status === 'reset_link_required' || res?.status === 'reset_required') {
                 window.Swal.close();
-                const { changeTemporaryPassword } = await import('./utils/passwordReset.js?v=20261216-reset2');
-                return await changeTemporaryPassword(API, login);
+                const { changeTemporaryPassword } = await import('./utils/passwordReset.js?v=20261216-reset3');
+                const legacy = res.status === 'reset_required';
+                const token = !legacy && resetEntry && login.user === normalizeLoginUserInput(resetEntry.username)
+                    ? resetEntry.token : null;
+                if (await changeTemporaryPassword(API, login, token, legacy)) resetEntry = null;
+                return;
             }
             if (res?.code === 'reset_expired') {
                 window.Swal.close();
@@ -703,6 +710,10 @@ autoRedirectIfLogged(role) {
         if (form) {
             form.classList.remove('hidden');
             form.onsubmit = (e) => this.handleLogin(e);
+            if (resetEntry) {
+                document.getElementById('username').value = resetEntry.username;
+                document.getElementById('password').focus();
+            }
         }
     },
 

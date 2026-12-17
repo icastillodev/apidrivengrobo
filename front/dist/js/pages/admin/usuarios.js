@@ -1,6 +1,6 @@
 // front/dist/js/pages/admin/usuarios.js
 // v: modal construido por concatenación (sin template literals) + cache-bust
-import { resetUserPassword } from '../../utils/passwordReset.js?v=20261216-reset2';
+import { resetUserPassword } from '../../utils/passwordReset.js?v=20261216-reset3';
 import { API } from '../../api.js';
 import { Auth } from '../../auth.js';
 import { getCorrectPath } from '../../components/menujs/MenuConfig.js';

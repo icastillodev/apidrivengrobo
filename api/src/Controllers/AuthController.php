@@ -111,7 +111,7 @@ class AuthController {
 
         // La clave temporal nunca entrega una sesión ni borra intentos fallidos.
         // Con la nueva clave se vuelve al login habitual, incluido el 2FA que corresponda.
-        if (in_array($res['status'], ['reset_required', 'reset_complete'], true)) {
+        if (in_array($res['status'], ['reset_link_required', 'reset_required', 'reset_complete'], true)) {
             if ($res['status'] === 'reset_complete') {
                 Auditoria::logManual($this->db, $res['userId'], 'PASSWORD_RESET', 'usuarioe', 'Completó el cambio de clave temporal.');
             }

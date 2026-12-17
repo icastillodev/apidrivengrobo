@@ -10,7 +10,8 @@ use PDO;
 final class AdminPasswordReset
 {
     public const TEMPORARY = '12345678';
-    public const PREFIX = 'grobo-reset-v1:';
+    public const PREFIX = 'grobo-reset-v2:';
+    public const PREVIOUS = 'grobo-reset-v1:';
     private const MINUTES = 30;
 
     public function __construct(private PDO $db, private ?MailService $mailer = null) {}
@@ -25,7 +26,7 @@ final class AdminPasswordReset
             throw new \DomainException('forbidden', 403);
         }
         // Una ficha anterior a este cambio solo pedía un enlace. No resetear por accidente.
-        if ($id <= 0 || ($request['action'] ?? null) !== 'temporary'
+        if ($id <= 0 || ($request['action'] ?? null) !== 'private_link'
             || !is_bool($request['sendEmail'] ?? null)) {
             throw new \DomainException('reload', 400);
         }
@@ -39,11 +40,16 @@ final class AdminPasswordReset
             || ($request['sendEmail'] && ($request['email'] ?? null) !== $email)) {
             throw new \DomainException('reload', 409);
         }
-        // El verificador NO es un hash utilizable por el login normal. Ni la clave
-        // compartida ni el código por separado son credenciales de sesión.
-        $code = strtoupper(bin2hex(random_bytes(6)));
+        // El secreto del enlace solo viaja en el fragmento, nunca en la URL de la petición HTTP.
+        $token = bin2hex(random_bytes(32));
         $expires = time() + self::MINUTES * 60;
-        $secret = self::boundSecret($account, $expires, self::TEMPORARY, $code);
+        $secret = self::boundSecret($account, $expires, self::TEMPORARY, $token);
+        $origin = rtrim(trim((string)getenv('FRONT_PUBLIC_ORIGIN')), '/');
+        if (!preg_match('~^https://[a-z0-9.-]+(:[0-9]+)?$~iD', $origin)) {
+            $origin = 'https://app.groboapp.com';
+        }
+        $url = $origin . '/' . rawurlencode(strtolower(trim((string)$account['NombreInst'])))
+            . '#restablecer=' . $token . '&usuario=' . rawurlencode((string)$account['UsrA']);
         $verifier = self::PREFIX . $expires . ':' . password_hash($secret, PASSWORD_BCRYPT);
         if (!$model->writeAdminReset($account, $actor, $role, $verifier)) {
             throw new \DomainException('reload', 409);
@@ -58,22 +64,23 @@ final class AdminPasswordReset
                     $mail = $this->mailer ?? new MailService();
                     $site = htmlspecialchars((string)$account['NombreInst'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
                     $login = htmlspecialchars((string)$account['UsrA'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+                    $href = htmlspecialchars($url, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
                     $password = self::TEMPORARY;
                     $body = "<div style='font:16px/1.5 Arial,sans-serif;color:#23352d;max-width:520px'>"
                         . "<p>La administración de <strong>{$site}</strong> restableció tu contraseña de GROBO.</p>"
                         . "<div style='padding:16px 20px;background:#f1f7f3;border-left:4px solid #176344;overflow-wrap:anywhere'>"
                         . "Usuario <strong>{$login}</strong><br>"
                         . "Contraseña <strong>{$password}</strong></div>"
-                        . "<p>Ingresá con esos datos. Cuando GROBO te lo pida, escribí este código de un solo uso y elegí una nueva contraseña.</p>"
-                        . "<p style='font-size:24px;letter-spacing:2px'><strong>{$code}</strong></p>"
-                        . "<p>El código vence en " . self::MINUTES . " minutos. No compartas estos datos. Si no solicitaste el cambio, contactá a tu institución.</p></div>";
-                    if ($mail->executeSend($email, 'GROBO | Código para cambiar tu clave', $body)) {
+                        . "<p>Abrí el enlace privado, ingresá con estos datos y elegí tu nueva contraseña.</p>"
+                        . "<p><a href='{$href}' style='display:inline-block;padding:12px 20px;border-radius:6px;background:#176344;color:#fff;font-weight:bold;text-decoration:none'>Ingresar a GROBO</a></p>"
+                        . "<p>El enlace se usa una sola vez y vence en " . self::MINUTES . " minutos. No lo compartas. Si no solicitaste el cambio, contactá a tu institución.</p></div>";
+                    if ($mail->executeSend($email, 'GROBO | Restablecimiento de contraseña', $body)) {
                         $delivery = 'sent';
                     } elseif ($mail->getLastSendIssue() === 'MAIL-LIMIT') {
                         $delivery = 'limited';
                     }
                 } catch (\Throwable $e) {
-                    // La clave ya cambió. Un fallo de correo no deja al titular sin código.
+                    // La clave ya cambió. Si falla el correo, la ficha permite copiar el enlace.
                     $delivery = 'failed';
                 }
             }
@@ -85,7 +92,7 @@ final class AdminPasswordReset
             'temporaryPassword' => self::TEMPORARY, 'expiresAt' => $expires,
             'emailSent' => $delivery === 'sent', 'delivery' => $delivery,
         ];
-        if (!$out['emailSent']) $out['oneTimeCode'] = $code;
+        if (!$out['emailSent']) $out['resetUrl'] = $url;
         return $out;
     }
 
@@ -94,30 +101,34 @@ final class AdminPasswordReset
         return in_array($target, $role === 1 ? [2, 3, 4, 5, 6] : [3, 4, 5, 6], true);
     }
 
-    /** Un cambio de sede o de privilegios exige emitir un código nuevo. */
-    private static function boundSecret(array $account, int $expires, string $pass, string $code): string
+    /** Un cambio de sede o de privilegios exige emitir un enlace nuevo. */
+    private static function boundSecret(array $account, int $expires, string $pass, string $token): string
     {
         return hash('sha256', implode(':', [(int)$account['IdUsrA'], (int)$account['IdInstitucion'],
-            (int)($account['targetRole'] ?? $account['role']), $expires, $pass, $code]));
+            (int)($account['targetRole'] ?? $account['role']), $expires, $pass, $token]));
     }
 
     public static function verify(string $stored, string $pass, array $change, array $account): string
     {
         $parts = explode(':', $stored, 3);
-        if (count($parts) !== 3 || $parts[0] . ':' !== self::PREFIX || $pass !== self::TEMPORARY) {
+        // Conservar exclusivamente hasta su vencimiento los correos ya enviados con el formato anterior.
+        $legacy = str_starts_with($stored, self::PREVIOUS);
+        if (count($parts) !== 3 || (!$legacy && !str_starts_with($stored, self::PREFIX)) || $pass !== self::TEMPORARY) {
             return 'credenciales_incorrectas';
         }
         if ((int)$parts[1] <= time()) return 'reset_expired';
-        if (!$change) return 'reset_required';
-        $code = is_string($change['code'] ?? null) ? strtoupper(trim($change['code'])) : '';
-        if (!preg_match('/^[A-F0-9]{12}$/D', $code) || !password_verify(
-            self::boundSecret($account, (int)$parts[1], $pass, $code), $parts[2]
+        if (!$change) return $legacy ? 'reset_required' : 'reset_link_required';
+        $token = $change[$legacy ? 'code' : 'token'] ?? null;
+        if (!is_string($token)) return 'reset_invalid';
+        if ($legacy) $token = strtoupper(trim($token));
+        if (!preg_match($legacy ? '/^[A-F0-9]{12}$/D' : '/^[a-f0-9]{64}$/D', $token) || !password_verify(
+            self::boundSecret($account, (int)$parts[1], $pass, $token), $parts[2]
         )) {
             return 'reset_invalid';
         }
         $new = $change['newPassword'] ?? null;
         if (!is_string($new) || strlen(trim($new)) < 8 || strlen($new) > 72
-            || str_contains($new, "\0") || trim($new) === self::TEMPORARY || strtoupper(trim($new)) === $code) {
+            || str_contains($new, "\0") || trim($new) === self::TEMPORARY || strcasecmp(trim($new), $token) === 0) {
             return 'reset_weak';
         }
         return 'verified';

@@ -1,6 +1,20 @@
 <!DOCTYPE html>
 <html lang="es">
 <head>
+    <script>
+    // Eliminar el fragmento antes de cargar analítica o scripts externos. Solo vive en esta pestaña.
+    const takeGroboReset = (() => {
+        let entry = null;
+        if (location.hash.startsWith('#restablecer=')) {
+            const params = new URLSearchParams(location.hash.slice(1));
+            history.replaceState(history.state, '', location.pathname + location.search);
+            const token = params.get('restablecer');
+            const username = params.get('usuario');
+            if (/^[a-f0-9]{64}$/.test(token) && username) entry = { token, username };
+        }
+        return () => { const once = entry; entry = null; return once; };
+    })();
+    </script>
     <!-- Google tag (gtag.js) -->
 <script async src="https://www.googletagmanager.com/gtag/js?id=G-T81WVPEZF6"></script>
 <script>
@@ -37,15 +51,15 @@
     <link rel="manifest" href="./manifest.json">
     <link rel="apple-touch-icon" href="./dist/multimedia/imagenes/grobo/favicon.ico">
     <script type="module">
-        import { Auth } from './dist/js/auth.js?v=20261216-reset2';
-        import { loadLanguage, translatePage } from './dist/js/utils/i18n.js?v=20261216-reset2';
+        import { Auth } from './dist/js/auth.js?v=20261216-reset3';
+        import { loadLanguage, translatePage } from './dist/js/utils/i18n.js?v=20261216-reset3';
         document.addEventListener('DOMContentLoaded', async () => {
             const lang = localStorage.getItem('lang') || null;
             try {
                 await loadLanguage(lang);
                 if (window.txt) translatePage();
             } catch (e) { console.warn('i18n:', e); }
-            Auth.init();
+            Auth.init(takeGroboReset());
         });
     </script>
     <link rel="stylesheet" href="dist/style/css/responsive-polish.css?v=20261107a">

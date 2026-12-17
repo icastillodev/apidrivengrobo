@@ -74,7 +74,7 @@ public function authenticate($user, $pass, $slug, ?int $clientInstId = null, arr
         }
 
         $stored = (string)($userData['password_secure'] ?? '');
-        if (str_starts_with($stored, AdminPasswordReset::PREFIX)) {
+        if (str_starts_with($stored, AdminPasswordReset::PREFIX) || str_starts_with($stored, AdminPasswordReset::PREVIOUS)) {
             if ((int)$userData['IdInstitucion'] !== $instId || (int)$userData['role'] === 1 || !is_string($pass)) {
                 return ['status' => false, 'code' => 'credenciales_incorrectas', 'message' => 'Credenciales incorrectas'];
             }
@@ -83,11 +83,11 @@ public function authenticate($user, $pass, $slug, ?int $clientInstId = null, arr
                 $hash = password_hash($change['newPassword'], PASSWORD_BCRYPT);
                 $state = $this->model->completeAdminReset($userData, $hash) ? 'reset_complete' : 'reset_invalid';
             }
-            if ($state === 'reset_required' || $state === 'reset_complete') {
+            if (in_array($state, ['reset_link_required', 'reset_required', 'reset_complete'], true)) {
                 return ['status' => $state, 'userId' => (int)$userData['IdUsrA']];
             }
             return ['status' => false, 'code' => $state, 'message' => $state === 'reset_expired'
-                ? 'La clave temporal venció. Solicitá otro reseteo.' : 'No se pudo validar la clave o el código.'];
+                ? 'El plazo venció. Solicitá otro reseteo.' : 'No se pudo validar el acceso.'];
         }
         if ($change || !password_verify($pass, $stored)) {
             return [

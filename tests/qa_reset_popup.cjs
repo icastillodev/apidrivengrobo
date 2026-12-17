@@ -5,20 +5,28 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const assets = process.env.GROBO_TEST_ASSETS;
 const front = path.resolve(__dirname, '../front');
+const secret = 'af'.repeat(32);
+const privateUrl = 'https://qa.test/urbe#restablecer=' + secret + '&usuario=usuario';
 const fixture = {IdUsrA: 9, Usuario:'usuario', UsrA:'usuario', NombreA:'Usuario', ApellidoA:'Prueba', IdTipousrA:3, IdTipoUsrA:3, Correo:'prueba@example.test',EmailA:'prueba@example.test',IdInstitucion:10,confirmado:0};
 (async () => {
  const browser = await chromium.launch({headless:true});
  try {
  for(const master of [false,true]){
-  const page = await browser.newPage({viewport: master ? {width:390,height:844} : {width:1280,height:800}});
+  const page = await browser.newPage({serviceWorkers:'block',viewport: master ? {width:390,height:844} : {width:1280,height:800}});
   page.setDefaultTimeout(4000);
   const errors=[];
   page.on('pageerror', err=>errors.push(err.message));
   page.on('dialog', async d=>{ errors.push('alert nativo'); await d.dismiss() });
+  await page.addInitScript(() => {
+   Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{window.copied=text;}}});
+  });
   let mode='skipped', calls=0;
   await page.route('**/*', async route=>{
    const uri = new URL(route.request().url());
    const pathname = uri.pathname;
+   assert(!route.request().url().includes(secret),'El enlace privado no debe filtrarse a la red');
+   if(pathname==='/urbe') return route.fulfill({path:path.join(front,'index.html'),contentType:'text/html'});
+   if(pathname==='/api/validate-inst/urbe') return route.fulfill({json:{status:'success',data:{nombre:'urbe',id:10}}});
    for(const [key,local] of [['sweetalert2','sweetalert2.js'],['bootstrap.bundle','bootstrap.js'],['bootstrap.min.css','bootstrap.css']]){
     if(pathname.includes(key)) return route.fulfill({path:path.resolve(assets,local)});
    }
@@ -32,17 +40,21 @@ const fixture = {IdUsrA: 9, Usuario:'usuario', UsrA:'usuario', NombreA:'Usuario'
      const body=route.request().postDataJSON();
      calls++;
      assert.equal(pathname,master?'/api/superadmin/usuarios/reset-pass':'/api/users/reset-pass');
+     assert.equal(body.action,'private_link');
      assert.equal(body.email,fixture.EmailA);
      assert.equal(body.username,fixture.Usuario);
      assert.equal(body.sendEmail,mode!=='skipped');
      if(mode==='network') return route.abort();
      if(mode==='forbidden') return route.fulfill({status:403,json:{status:'error',reset:false,code:mode}});
-     return route.fulfill({json:{status:'success',userId:9,reset:true,temporaryPassword:'12345678',oneTimeCode:mode==='sent'?undefined:'ABCDE0123456',emailSent:mode==='sent',delivery:mode,expiresAt:Math.floor(Date.now()/1000)+1800}});
+     return route.fulfill({json:{status:'success',userId:9,reset:true,temporaryPassword:'12345678',resetUrl:mode==='sent'?undefined:privateUrl,emailSent:mode==='sent',delivery:mode,expiresAt:Math.floor(Date.now()/1000)+1800}});
     }
     if(pathname==='/api/login'){
      const b=route.request().postDataJSON();
-     if(!b.temporaryChange) return route.fulfill({json:{status:'reset_required'}});
-     return route.fulfill({json:b.temporaryChange.code==='ABCDE0123456'?{status:'reset_complete'}:{status:'error',code:'reset_invalid'}});
+     assert.equal(b.user,'usuario');
+     assert.equal(b.pass,'12345678');
+     if(!b.temporaryChange) return route.fulfill({json:{status:'reset_link_required'}});
+     assert(!('code' in b.temporaryChange));
+     return route.fulfill({json:b.temporaryChange.token===secret?{status:'reset_complete'}:{status:'error',code:'reset_invalid'}});
     }
     return route.fulfill({json:{status:'success',data,total:1}});
    }
@@ -83,9 +95,15 @@ const fixture = {IdUsrA: 9, Usuario:'usuario', UsrA:'usuario', NombreA:'Usuario'
    await confirm.click();
    await popup.getByText(message,{exact:false}).first().waitFor();
    const body=await popup.innerText();
-   assert.equal(body.includes('El correo incluye el usuario, la contraseña y el código'), mode==='sent');
+   assert.equal(body.includes('El correo incluye el usuario, la contraseña y el enlace privado'), mode==='sent');
    assert.equal(body.includes('12345678'), !['network','forbidden'].includes(mode));
-   assert.equal(body.includes('ABCDE0123456'), ['failed','skipped'].includes(mode));
+   assert(!body.includes('Código de un solo uso') && !body.includes(secret));
+   assert.equal(body.includes('Copiar enlace privado'), ['failed','skipped'].includes(mode));
+   if (['failed','skipped'].includes(mode)) {
+    await popup.getByText('Copiar enlace privado').click();
+    await popup.getByText('Enlace copiado').waitFor();
+    assert.equal(await page.evaluate(()=>window.copied),privateUrl);
+   }
    assert(await popup.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'desborde horizontal');
    await confirm.click();
    await popup.waitFor({state:'hidden'});
@@ -93,29 +111,35 @@ const fixture = {IdUsrA: 9, Usuario:'usuario', UsrA:'usuario', NombreA:'Usuario'
   assert.equal(calls,5);
   assert.deepEqual(errors,[]);
   console.log('PASS',master?'global móvil':'sede escritorio','cancelación, aviso enviado, omitido, fallido, permisos y red');
-  if(!master){
-   await page.reload();
-   await page.evaluate(async ()=>{
-    window.txt=(await import('/dist/js/utils/i18n/es.js')).es;
-    const {Auth}=await import('/dist/js/auth.js');
-    Auth.slug='qa';
-    document.body.classList.add('gecko-loaded'); document.body.innerHTML='<input id="username" value="usuario"><input type="password" id="password" value="12345678">';
-    void Auth.handleLogin({preventDefault(){}});
-   });
-   const inputs=popup.locator('input.grobo-reset-input');
-   await inputs.nth(0).fill('000000000000');
-   await inputs.nth(1).fill('test-password-only');
-   await inputs.nth(2).fill('test-password-only');
-   await confirm.click();
-   await page.getByText('Código inválido.',{exact:false}).waitFor();
-   await inputs.nth(0).fill('abcde0123456');
-   await confirm.click();
-   await page.getByText('Contraseña guardada').waitFor();
-   await confirm.click();
-   assert.equal(await page.locator('#password').inputValue(),'');
-   assert.deepEqual(errors,[]);
-   console.log('PASS cambio obligatorio con código, validación y nueva contraseña');
-  }
+  await page.goto(privateUrl);
+  const submit=page.locator('#login-form button[type="submit"]');
+  await page.waitForFunction(()=>document.getElementById('username')?.value==='usuario');
+  assert.equal(page.url(),'https://qa.test/urbe');
+  assert(await page.evaluate(s=>![JSON.stringify(localStorage),JSON.stringify(sessionStorage),document.cookie].some(v=>v.includes(s)),secret));
+  await page.locator('#password').fill('12345678');
+  await submit.click();
+  const inputs=popup.locator('input.grobo-reset-input');
+  await inputs.first().waitFor();
+  assert.equal(await inputs.count(),2);
+  assert.equal(await popup.locator('input[autocomplete="one-time-code"]').count(),0);
+  await inputs.first().fill('test-password-only');
+  await inputs.nth(1).fill('different-password');
+  await confirm.click();
+  await page.getByText('Las contraseñas no coinciden.',{exact:false}).first().waitFor();
+  await inputs.nth(1).fill('test-password-only');
+  await confirm.click();
+  await page.getByText('Contraseña guardada').first().waitFor();
+  await confirm.click();
+  assert.equal(await page.locator('#password').inputValue(),'');
+  await page.reload();
+  await page.waitForFunction(()=>document.getElementById('login-form')?.onsubmit);
+  await page.locator('#username').fill('usuario');
+  await page.locator('#password').fill('12345678');
+  await submit.click();
+  await popup.getByText('Abrí el enlace privado').waitFor();
+  assert.equal(await inputs.count(),0);
+  assert.deepEqual(errors,[]);
+  console.log('PASS ingreso por enlace, campos, cambio obligatorio, sin código y bloqueo sin enlace');
   await page.close();
  }
  } finally {await browser.close()}

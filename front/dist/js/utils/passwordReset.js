@@ -2,8 +2,8 @@
 let busy = false;
 
 async function labels() {
-    if (window.txt?.admin_usuarios?.reset_temp) return window.txt.admin_usuarios;
-    const { es } = await import('./i18n/es.js?v=20261216-reset2');
+    if (window.txt?.admin_usuarios?.reset_copy) return window.txt.admin_usuarios;
+    const { es } = await import('./i18n/es.js?v=20261216-reset3');
     return es.admin_usuarios;
 }
 
@@ -50,7 +50,7 @@ export async function resetUserPassword(api, endpoint, account) {
         let res;
         try {
             res = await api.request(endpoint + '?id=' + encodeURIComponent(id), 'POST', {
-                action: 'temporary', username, email, sendEmail: choice.value.sendEmail
+                action: 'private_link', username, email, sendEmail: choice.value.sendEmail
             });
         } catch { res = null; }
         if (res?.reset === false) {
@@ -58,7 +58,7 @@ export async function resetUserPassword(api, endpoint, account) {
             return await swal.fire({ icon: 'error', titleText: t.reset_no_change, text: why });
         }
         if (res?.status !== 'success' || res.reset !== true || Number(res.userId) !== Number(id)
-            || !res.temporaryPassword || (!res.emailSent && !res.oneTimeCode)) {
+            || !res.temporaryPassword || (!res.emailSent && !res.resetUrl)) {
             return await swal.fire({ icon: 'warning', titleText: t.reset_unknown, text: t.reset_check });
         }
         const result = document.createElement('div');
@@ -67,8 +67,23 @@ export async function resetUserPassword(api, endpoint, account) {
         line(box, 'div', t.reset_temp, 'small');
         line(box, 'strong', res.temporaryPassword, 'd-block fs-3 font-monospace user-select-all');
         if (!res.emailSent) {
-            line(box, 'div', t.reset_code, 'small mt-2');
-            line(box, 'strong', res.oneTimeCode, 'd-block fs-5 font-monospace user-select-all');
+            const copy = line(box, 'button', t.reset_copy, 'btn btn-outline-success mt-3');
+            copy.type = 'button';
+            copy.addEventListener('click', async () => {
+                try {
+                    await navigator.clipboard.writeText(res.resetUrl);
+                    copy.textContent = t.reset_copied;
+                } catch {
+                    // Navegadores sin acceso al portapapeles o con permiso denegado.
+                    const field = line(box, 'textarea', '', 'form-control mt-2');
+                    field.readOnly = true;
+                    field.setAttribute('aria-label', t.reset_copy);
+                    field.value = res.resetUrl;
+                    copy.hidden = true;
+                    field.focus();
+                    field.select();
+                }
+            });
         }
         const trouble = !res.emailSent && res.delivery !== 'skipped';
         const sent = { skipped: t.reset_skipped, failed: t.reset_failed, invalid: t.reset_missing, limited: t.reset_limited };
@@ -84,9 +99,13 @@ export async function resetUserPassword(api, endpoint, account) {
     }
 }
 
-// El servidor exige un código además de la clave temporal y no emite una sesión en este paso.
-export async function changeTemporaryPassword(api, login) {
+// Solo las solicitudes emitidas antes de este cambio usan el campo de código.
+export async function changeTemporaryPassword(api, login, token, legacy = false) {
     const t = await labels();
+    if (!legacy && !token) {
+        await window.Swal.fire({ icon: 'info', titleText: t.reset_open, text: t.reset_need_link });
+        return false;
+    }
     const fields = document.createElement('div');
     line(fields, 'p', t.reset_instructions);
     function input(label, type, autocomplete) {
@@ -99,7 +118,7 @@ export async function changeTemporaryPassword(api, login) {
         control.style.cssText = 'display:block;width:100%;margin:4px 0 14px;box-sizing:border-box;border:1px solid #adb5bd;border-radius:6px;padding:10px;background:#fff;color:#172d24;font-size:16px';
         return control;
     }
-    const code = input(t.reset_code, 'text', 'one-time-code');
+    const code = legacy ? input(t.reset_code, 'text', 'one-time-code') : null;
     const password = input(t.reset_new, 'password', 'new-password');
     const repeat = input(t.reset_repeat, 'password', 'new-password');
     const swal = window.Swal;
@@ -107,27 +126,29 @@ export async function changeTemporaryPassword(api, login) {
         titleText: t.reset_choose, html: fields, confirmButtonText: t.reset_save,
         showCancelButton: true, cancelButtonText: t.reset_cancel, showLoaderOnConfirm: true,
         allowOutsideClick: false, allowEscapeKey: () => !swal.isLoading(), confirmButtonColor: '#176344',
-        didOpen: () => code.focus(),
+        didOpen: () => (code || password).focus(),
         preConfirm: async () => {
-            const pin = code.value.trim().toUpperCase();
+            const pin = code?.value.trim().toUpperCase();
             const value = password.value;
-            if (!/^[A-F0-9]{12}$/.test(pin)) return swal.showValidationMessage(t.reset_invalid);
+            if (legacy && !/^[A-F0-9]{12}$/.test(pin)) return swal.showValidationMessage(t.reset_invalid);
             if (value !== repeat.value) return swal.showValidationMessage(t.reset_mismatch);
             if (value.trim().length < 8 || new TextEncoder().encode(value).length > 72
                 || value.trim() === login.pass || value.trim().toUpperCase() === pin) {
                 return swal.showValidationMessage(t.reset_weak);
             }
             const res = await api.request('/login', 'POST', {
-                ...login, temporaryChange: { code: pin, newPassword: value }
+                ...login, temporaryChange: legacy ? { code: pin, newPassword: value } : { token, newPassword: value }
             });
             if (res?.status === 'reset_complete') return true;
-            const errors = { reset_expired: t.reset_expired, reset_weak: t.reset_weak, reset_invalid: t.reset_invalid };
+            const errors = { reset_expired: t.reset_expired, reset_weak: t.reset_weak, reset_invalid: legacy ? t.reset_invalid : t.reset_bad_link };
             return swal.showValidationMessage(res?.http_status === 429 ? t.reset_limit : errors[res?.code] || t.reset_check);
         }
     });
-    code.value = password.value = repeat.value = '';
+    if (code) code.value = '';
+    password.value = repeat.value = '';
     const field = document.getElementById('password');
     if (field) field.value = '';
     if (choice.isConfirmed) await swal.fire({ icon: 'success', titleText: t.reset_updated, text: t.reset_login });
     field?.focus();
+    return choice.isConfirmed;
 }
