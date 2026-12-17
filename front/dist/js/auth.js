@@ -372,7 +372,7 @@ async init() {
             const res = await API.request('/login', 'POST', login);
             if (res?.status === 'reset_required') {
                 window.Swal.close();
-                const { changeTemporaryPassword } = await import('./utils/passwordReset.js?v=20261216-reset');
+                const { changeTemporaryPassword } = await import('./utils/passwordReset.js?v=20261216-reset2');
                 return await changeTemporaryPassword(API, login);
             }
             if (res?.code === 'reset_expired') {

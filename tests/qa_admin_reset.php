@@ -55,16 +55,20 @@ foreach ([[2,7],[2,1],[2,8],[2,2],[3,3],[4,3],[5,3],[6,3],[1,1],[1,7],[2,3,true,
 check($mail->sent === 0 && $account()['password_secure'] === 'previous', 'Efectos no autorizados');
 $r = $reset(2,3);
 check($r['reset'] && $r['emailSent'] && !isset($r['oneTimeCode']) && $r['temporaryPassword']==='12345678', 'Pendiente con envío');
-check(!str_contains($mail->body,'12345678') && preg_match('/[A-F0-9]{12}/',$mail->body,$m) === 1, 'Mail sin clave');
+check(str_contains($mail->body, 'Usuario <strong>qa3</strong>')
+    && str_contains($mail->body, 'Contraseña <strong>' . $r['temporaryPassword'] . '</strong>')
+    && !str_contains($mail->body, 'clave temporal') && str_contains($mail->body,'30 minutos')
+    && preg_match('/<strong>([A-F0-9]{12})<\/strong>/', $mail->body, $m) === 1,
+    'El correo debe indicar usuario, contraseña, código y vigencia');
 $before = $account();
 check($before['token_confirmacion']==='link' && !$before['confirmado'] && $before['two_factor_code']===null, 'Conservar activación');
 check(!password_verify('12345678',$before['password_secure']), 'Clave pública no canjeable sola');
 $login = fn($pass,$change=[]) => $regular->authenticate('qa3',$pass,'qa',10,$change);
 $try = fn($code,$new='Password-qa-only') => $login('12345678',['code'=>$code,'newPassword'=>$new]);
 check($login('12345678')['status']==='reset_required' && !$login('wrong')['status'], 'Falta segundo paso');
-check($try('wrong')['code']==='reset_invalid' && $try($m[0],'12345678')['code']==='reset_weak', 'Código y contraseña');
+check($try('wrong')['code']==='reset_invalid' && $try($m[1],'12345678')['code']==='reset_weak', 'Código y contraseña');
 $r = $reset(1,3,false);
-check($r['delivery']==='skipped' && $mail->sent===1 && !$try($m[0])['status'], 'Reemisión invalida el anterior');
+check($r['delivery']==='skipped' && $mail->sent===1 && !$try($m[1])['status'], 'Reemisión invalida el anterior');
 $code = $r['oneTimeCode'];
 $expired = preg_replace('/v1:\d+:/','v1:1:',$account()['password_secure']);
 check(AdminPasswordReset::verify($expired,'12345678',[], $account())==='reset_expired','Caducidad');
@@ -76,6 +80,10 @@ check($try($code)['status']==='reset_complete','Cambio con código');
 check(!(new AuthModel($db))->completeAdminReset($snapshot,'x'), 'Doble escritura');
 check(!$try($code)['status'] && !$login('12345678')['status'] && $login('Password-qa-only')['status']===true, 'Un solo uso y login normal');
 check(!$account()['confirmado'] && $account()['token_confirmacion']==='link', 'Sin autoactivación');
+$db->exec("UPDATE usuarioe SET UsrA='qa&<test>' WHERE IdUsrA=6");
+$other = $reset(2,6,true,false,['username'=>'qa&<test>']);
+check($other['emailSent'] && str_contains($mail->body, 'qa&amp;&lt;test&gt;')
+    && !str_contains($mail->body, 'qa3') && !str_contains($mail->body, $m[1]), 'Usuario escapado y código independiente');
 foreach (['fail','throw'] as $failure) {
     $mail->outcome = $failure;
     $r = $reset(2,3);

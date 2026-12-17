@@ -83,6 +83,7 @@ const fixture = {IdUsrA: 9, Usuario:'usuario', UsrA:'usuario', NombreA:'Usuario'
    await confirm.click();
    await popup.getByText(message,{exact:false}).first().waitFor();
    const body=await popup.innerText();
+   assert.equal(body.includes('El correo incluye el usuario, la contraseña y el código'), mode==='sent');
    assert.equal(body.includes('12345678'), !['network','forbidden'].includes(mode));
    assert.equal(body.includes('ABCDE0123456'), ['failed','skipped'].includes(mode));
    assert(await popup.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'desborde horizontal');

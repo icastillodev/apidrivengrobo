@@ -57,10 +57,16 @@ final class AdminPasswordReset
                 try {
                     $mail = $this->mailer ?? new MailService();
                     $site = htmlspecialchars((string)$account['NombreInst'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-                    $body = "<p>La administración de <b>{$site}</b> restableció tu clave de GROBO.</p>"
-                        . "<p>Ingresá con la clave temporal que te dio el administrador. Cuando GROBO te lo pida, escribí este código de un solo uso y elegí tu nueva contraseña.</p>"
-                        . "<p style='font-size:24px;letter-spacing:2px'><b>{$code}</b></p>"
-                        . "<p>El código vence en " . self::MINUTES . " minutos. Si no lo solicitaste, contactá a tu institución. No compartas el código.</p>";
+                    $login = htmlspecialchars((string)$account['UsrA'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+                    $password = self::TEMPORARY;
+                    $body = "<div style='font:16px/1.5 Arial,sans-serif;color:#23352d;max-width:520px'>"
+                        . "<p>La administración de <strong>{$site}</strong> restableció tu contraseña de GROBO.</p>"
+                        . "<div style='padding:16px 20px;background:#f1f7f3;border-left:4px solid #176344;overflow-wrap:anywhere'>"
+                        . "Usuario <strong>{$login}</strong><br>"
+                        . "Contraseña <strong>{$password}</strong></div>"
+                        . "<p>Ingresá con esos datos. Cuando GROBO te lo pida, escribí este código de un solo uso y elegí una nueva contraseña.</p>"
+                        . "<p style='font-size:24px;letter-spacing:2px'><strong>{$code}</strong></p>"
+                        . "<p>El código vence en " . self::MINUTES . " minutos. No compartas estos datos. Si no solicitaste el cambio, contactá a tu institución.</p></div>";
                     if ($mail->executeSend($email, 'GROBO | Código para cambiar tu clave', $body)) {
                         $delivery = 'sent';
                     } elseif ($mail->getLastSendIssue() === 'MAIL-LIMIT') {

@@ -3,7 +3,7 @@ let busy = false;
 
 async function labels() {
     if (window.txt?.admin_usuarios?.reset_temp) return window.txt.admin_usuarios;
-    const { es } = await import('./i18n/es.js?v=20261216-reset');
+    const { es } = await import('./i18n/es.js?v=20261216-reset2');
     return es.admin_usuarios;
 }
 
